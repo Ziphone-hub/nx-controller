@@ -1,0 +1,121 @@
+#!/bin/sh
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+umask 077
+. /usr/libexec/nx-backup-common
+
+[ "$#" -eq 1 ] && [ "$1" = tick ] || nx_fail 'Usage: nx-backup tick'
+[ "$(uci -q get nx_backup.main.enabled)" = 1 ] || exit 0
+nx_require_root
+
+schedule="$(uci -q get nx_backup.main.time)"
+volume="$(uci -q get nx_backup.main.mountpoint)"
+key="$(uci -q get nx_backup.main.key_file)"
+frequency="$(uci -q get nx_backup.main.frequency || :)"
+frequency="${frequency:-daily}"
+uuid="$(uci -q get nx_backup.main.uuid || :)"
+case "$frequency" in
+    daily) ;;
+    weekly)
+        weekday="$(uci -q get nx_backup.main.weekday || :)"
+        weekday="${weekday:-0}"
+        case "$weekday" in [0-6]) ;; *) nx_fail 'Set nx_backup.main.weekday to 0 through 6, with Sunday as 0.' ;; esac
+        ;;
+    *) nx_fail 'Set nx_backup.main.frequency to daily or weekly.' ;;
+esac
+case "$schedule" in
+    [01][0-9]:[0-5][0-9]|2[0-3]:[0-5][0-9]) ;;
+    *) nx_fail 'Set nx_backup.main.time to a local time in HH:MM format.' ;;
+esac
+case "$key" in
+    /*) ;;
+    *) nx_fail 'Set nx_backup.main.key_file to an absolute path.' ;;
+esac
+
+if nx_backup_lock; then
+    :
+else
+    status=$?
+    [ "$status" -eq 75 ] && exit 0
+    nx_fail 'Cannot acquire the backup lock.'
+fi
+nx_enter_volume "$volume"
+nx_require_volume_uuid "$uuid"
+
+# Take the latest elapsed slot in the local calendar, including after downtime.
+clock="$(date '+%s %Y%m%d %H:%M:%S %w')" || nx_fail 'Cannot read the local clock.'
+epoch="${clock%% *}"
+rest="${clock#* }"
+slot="${rest%% *}"
+rest="${rest#* }"
+wall="${rest%% *}"
+today="${rest#* }"
+case "$epoch" in ''|*[!0-9]*) nx_fail 'The local clock is invalid.' ;; esac
+case "$slot:$wall:$today" in
+    20[0-9][0-9][01][0-9][0-3][0-9]:[0-2][0-9]:[0-5][0-9]:[0-5][0-9]:[0-6]) ;;
+    *) nx_fail 'The local clock has not been set.' ;;
+esac
+now="${wall%:*}"
+days_ago=0
+interval=1
+if [ "$frequency" = weekly ]; then
+    days_ago=$(((today - weekday + 7) % 7))
+    interval=7
+fi
+if [ "$days_ago" -eq 0 ] && [ "$((1${now%:*}${now#*:}))" -lt "$((1${schedule%:*}${schedule#*:}))" ]; then
+    days_ago="$interval"
+fi
+if [ "$days_ago" -gt 0 ]; then
+    hours="${wall%%:*}"
+    rest="${wall#*:}"
+    minutes="${rest%:*}"
+    seconds="${wall##*:}"
+    # Use approximately the slot's noon to avoid DST transitions near midnight.
+    previous=$((epoch - (1$hours - 100) * 3600 - (1$minutes - 100) * 60 - (1$seconds - 100) - days_ago * 86400 + 43200))
+    slot="$(date -d "@$previous" '+%Y%m%d')" || nx_fail 'Cannot calculate the previous backup slot.'
+fi
+
+directory=nx-backups
+if [ ! -e "$directory" ]; then
+    mkdir -m 700 -- "$directory" || nx_fail 'Cannot create the backup directory.'
+fi
+[ -d "$directory" ] && [ ! -L "$directory" ] &&
+    [ "$(stat -c '%u %a %d' -- "$directory")" = "0 700 $nx_volume_device" ] ||
+    nx_fail 'The backup directory must be private and stay on the selected volume.'
+cd -- "$directory" || nx_fail 'Cannot enter the backup directory.'
+[ "$(stat -c '%d' -- .)" = "$nx_volume_device" ] || nx_fail 'The backup directory changed during validation.'
+
+marker=.last-success
+if [ -e "$marker" ] || [ -L "$marker" ]; then
+    [ -f "$marker" ] && [ ! -L "$marker" ] || nx_fail 'Backup status is not a regular file.'
+    extra=
+    if { IFS= read -r last && ! IFS= read -r extra && [ -z "$extra" ]; } <"$marker"; then
+        case "$last" in
+            20[0-9][0-9][01][0-9][0-3][0-9])
+                if [ "$last" -ge "$slot" ] && [ -f "nx-bpi-$last.nxbackup" ] && [ ! -L "nx-bpi-$last.nxbackup" ]; then
+                    exit 0
+                fi
+                ;;
+        esac
+    fi
+fi
+
+archive="nx-bpi-$slot.nxbackup"
+if [ ! -e "$archive" ] && [ ! -L "$archive" ]; then
+    reply="$("$nx_controller" backup -root / -output "$archive" -key-file "$key")" || exit 1
+    created="$(nx_read_id "$reply")" || nx_fail 'The backup command returned an invalid ID.'
+fi
+[ -f "$archive" ] && [ ! -L "$archive" ] || nx_fail 'The backup archive is not a regular file.'
+reply="$("$nx_controller" backup-verify -archive "$archive" -key-file "$key")" || exit 1
+verified="$(nx_read_id "$reply")" || nx_fail 'Verification returned an invalid ID.'
+[ -z "${created:-}" ] || [ "$created" = "$verified" ] || nx_fail 'The backup was replaced before verification.'
+
+# A crash after publication but before this marker is recovered by verifying
+# the existing archive above, rather than overwriting it.
+marker_tmp="$(mktemp .last-success.XXXXXX)" || nx_fail 'Cannot create the backup status file.'
+trap 'rm -f -- "$marker_tmp"' EXIT
+trap 'exit 1' HUP INT TERM
+printf '%s\n' "$slot" >"$marker_tmp" && mv -f -- "$marker_tmp" "$marker" ||
+    nx_fail 'Cannot record backup completion.'
+printf 'Backup %s verified on %s.\n' "$slot" "$volume"

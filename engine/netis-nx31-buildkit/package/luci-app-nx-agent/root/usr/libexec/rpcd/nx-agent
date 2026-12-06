@@ -1,0 +1,108 @@
+#!/bin/sh
+
+. /usr/share/libubox/jshn.sh
+
+public_status() {
+    local state enabled identity registration registration_error token_configured controller_url address
+
+    state="$(/usr/sbin/nx-agent status 2>/dev/null)"
+    json_load "$state"
+    if ! json_is_a enabled boolean; then
+        printf '%s\n' '{"enabled":null,"identity":"unavailable","registration":"unavailable"}'
+        return
+    fi
+
+    json_get_vars enabled identity registration registration_error token_configured address
+    case "$identity" in ready|missing|invalid) ;; *) identity=unavailable ;; esac
+    case "$registration" in
+        disabled|unconfigured|idle|queued|pending|registered|error) ;;
+        *) registration=unavailable ;;
+    esac
+    case "$registration_error" in
+        token_missing|token_invalid|wan_unavailable|client_unavailable|controller_unavailable|controller_rejected|state_invalid) ;;
+        *) registration_error= ;;
+    esac
+    json_is_a token_configured boolean || token_configured=0
+
+    controller_url="$(uci -q get nx_agent.main.controller_url)"
+    # A hand-edited value may contain credentials or other data LuCI should never display.
+    if [ "${#controller_url}" -gt 300 ] ||
+       [ "$(printf '%s\n' "$controller_url" | grep -Ex 'https://([a-zA-Z0-9._-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]+)?/?')" != "$controller_url" ]; then
+        controller_url=
+    fi
+
+    json_init
+    json_add_boolean enabled "$enabled"
+    json_add_string identity "$identity"
+    json_add_string registration "$registration"
+    json_add_string registration_error "$registration_error"
+    json_add_string controller_url "$controller_url"
+    json_add_boolean token_configured "${token_configured:-0}"
+    if [ "$registration" = registered ] && [ -n "$address" ]; then
+        json_add_string address "$address"
+    fi
+    json_dump
+}
+
+configure() {
+    local enabled controller_url
+
+    # rpcd sends an object as JSON on stdin. The two fixed fields contain no credentials.
+    json_load "$(cat)"
+    if ! json_is_a enabled boolean || ! json_is_a controller_url string; then
+        printf '%s\n' '{"ok":false,"error":"invalid"}'
+        return
+    fi
+    json_get_vars enabled controller_url
+    /usr/sbin/nx-agent configure "$enabled" "$controller_url" >/dev/null 2>&1
+    operation_result "$?"
+}
+
+operation_result() {
+    case "$1" in
+        0) printf '%s\n' '{"ok":true}' ;;
+        2) printf '%s\n' '{"ok":false,"error":"invalid"}' ;;
+        75) printf '%s\n' '{"ok":false,"error":"busy"}' ;;
+        *) printf '%s\n' '{"ok":false,"error":"failed"}' ;;
+    esac
+}
+
+case "$1" in
+    list)
+        printf '%s\n' '{"status":{},"init_key":{},"public_key":{},"configure":{"enabled":true,"controller_url":""},"request-registration":{}}'
+        ;;
+    call)
+        case "$2" in
+            status)
+                public_status
+                ;;
+            init_key)
+                /usr/sbin/nx-agent init-key >/dev/null 2>&1
+                operation_result "$?"
+                ;;
+            configure)
+                configure
+                ;;
+            request-registration)
+                /usr/sbin/nx-agent request-registration >/dev/null 2>&1
+                operation_result "$?"
+                ;;
+            public_key)
+                key="$(/usr/sbin/nx-agent public-key 2>/dev/null)" || key=
+                case "$key" in
+                    *[!A-Za-z0-9+/=]*|'') printf '%s\n' '{"public_key":null}' ;;
+                    *=)
+                        if [ "${#key}" = 44 ]; then
+                            printf '{"public_key":"%s"}\n' "$key"
+                        else
+                            printf '%s\n' '{"public_key":null}'
+                        fi
+                        ;;
+                    *) printf '%s\n' '{"public_key":null}' ;;
+                esac
+                ;;
+            *) exit 1 ;;
+        esac
+        ;;
+    *) exit 1 ;;
+esac

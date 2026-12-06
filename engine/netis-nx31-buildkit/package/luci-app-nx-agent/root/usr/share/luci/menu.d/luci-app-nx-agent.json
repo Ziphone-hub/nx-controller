@@ -1,0 +1,13 @@
+{
+	"admin/network/nx-agent": {
+		"title": "NX-Agent",
+		"order": 90,
+		"action": {
+			"type": "view",
+			"path": "nx-agent/identity"
+		},
+		"depends": {
+			"acl": ["luci-app-nx-agent"]
+		}
+	}
+}

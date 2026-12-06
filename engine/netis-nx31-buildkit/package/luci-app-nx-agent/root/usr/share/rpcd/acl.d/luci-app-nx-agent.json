@@ -1,0 +1,15 @@
+{
+	"luci-app-nx-agent": {
+		"description": "Manage NX-Agent identity and registration",
+		"read": {
+			"ubus": {
+				"nx-agent": ["status", "public_key"]
+			}
+		},
+		"write": {
+			"ubus": {
+				"nx-agent": ["init_key", "configure", "request-registration"]
+			}
+		}
+	}
+}

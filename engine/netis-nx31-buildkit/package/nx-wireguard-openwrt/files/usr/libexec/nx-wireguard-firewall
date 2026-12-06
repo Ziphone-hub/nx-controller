@@ -1,0 +1,288 @@
+#!/bin/sh
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+umask 077
+
+. /usr/share/libubox/jshn.sh
+
+state_dir=/var/run/nx-wireguard
+rule_dir=$state_dir/firewall.d
+active=$rule_dir/active-v2.nft
+legacy=$rule_dir/active.nft
+core=/usr/sbin/nx-wireguard
+
+fail() {
+    printf 'nx-wireguard-firewall: %s\n' "$1" >&2
+    exit 1
+}
+
+private_dir() {
+    [ ! -L "$1" ] || return 1
+    [ -d "$1" ] || mkdir -m 700 "$1" 2>/dev/null || [ -d "$1" ] || return 1
+    [ ! -L "$1" ] && [ "$(stat -c '%u:%a' "$1")" = 0:700 ]
+}
+
+wan_matches() {
+    local status lan_members
+
+    status="$(ubus call "network.interface.$wan_network" status 2>/dev/null)" || return 1
+    lan_members="$(fw4 zone lan 2>/dev/null)"
+    [ "$(printf '%s\n' "$status" | jsonfilter -e '@.up' 2>/dev/null)" = true ] &&
+        [ "$(printf '%s\n' "$status" | jsonfilter -e '@.l3_device' 2>/dev/null)" = "$device" ] &&
+        [ "$(fw4 zone wan "$device" 2>/dev/null)" = "$device" ] &&
+        ! matches_zone "$device" "$lan_members"
+}
+
+matches_zone() {
+    local interface="$1" member
+
+    while IFS= read -r member; do
+        case "$member" in
+            *+|*\*)
+                case "$interface" in "${member%?}"*) return 0 ;; esac
+                ;;
+            "$interface") return 0 ;;
+        esac
+    done <<EOF
+$2
+EOF
+    return 1
+}
+
+management_matches() {
+    local wan_members keys key kind interface
+
+    [ "$mode" = server ] && [ -n "$plan_summary" ] || return 0
+    json_load "$plan_summary"
+    json_is_a management object || return 0
+    json_select management && json_is_a sources array && json_select sources || return 1
+    json_get_keys keys
+    [ -n "$keys" ] || return 0
+    wan_members="$(fw4 zone wan 2>/dev/null)" || return 1
+    for key in $keys; do
+        json_select "$key" || return 1
+        json_get_vars kind interface
+        json_select .. || return 1
+        [ -n "$interface" ] && [ "$interface" != "$device" ] && ! matches_zone "$interface" "$wan_members" || return 1
+        case "$kind" in
+            lan) [ "$(fw4 zone lan "$interface" 2>/dev/null)" = "$interface" ] || return 1 ;;
+            admin_wireguard) ;;
+            *) return 1 ;;
+        esac
+    done
+}
+
+validate_plan() {
+    local plan_role plan_port
+
+    plan_summary="$("$core" validate -plan "$plan_snapshot")" || return 1
+    json_load "$plan_summary"
+    json_get_var plan_role role
+    json_get_var plan_port listen_port
+    [ "$plan_role" = "$mode" ] && { [ "$mode" = client ] || [ "$plan_port" = "$port" ]; }
+}
+
+render_rules() {
+    if [ -n "$plan_snapshot" ]; then
+        if [ "$mode" = server ]; then
+            "$core" render-fw4 -plan "$plan_snapshot" -wan-if "$device"
+        else
+            "$core" render-fw4 -plan "$plan_snapshot"
+        fi
+        return
+    fi
+
+    printf '%s\n' 'chain nxsvc_input {' \
+        'iifname "nxsvc" ip saddr 10.250.0.0/20 icmp type { echo-request, echo-reply } ct state != invalid accept comment "nx-wireguard: input probe"' \
+        'iifname "nxsvc" drop comment "nx-wireguard: input isolation"' || return 1
+    if [ "$mode" = server ]; then
+        printf 'iifname "%s" meta nfproto ipv4 udp dport %s ct state != invalid accept comment "nx-wireguard: listener %s %s"\n' \
+            "$device" "$port" "$device" "$port" || return 1
+    fi
+    printf '%s\n' '}' 'chain nxsvc_forward {' \
+        'iifname "nxsvc" drop comment "nx-wireguard: forward input isolation"' \
+        'oifname "nxsvc" drop comment "nx-wireguard: forward output isolation"' '}' 'chain nxsvc_output {}'
+}
+
+comments() {
+    awk '
+        $1 == "chain" {
+            if ($2 == "nxsvc_output") output_listed = 1
+            managed = ($2 == "nxsvc_input" || $2 == "nxsvc_forward" || $2 == "nxsvc_output")
+            if (managed) print $2
+            next
+        }
+        managed && / comment "nx-wireguard: [^"]*"/ {
+            sub(/^.* comment "/, ""); sub(/".*$/, ""); print
+        }
+        END { if (!output_listed) print "nxsvc_output" }
+    '
+}
+
+hooks_loaded() {
+    awk '
+        $1 == "chain" { chain = $2; first = (chain == "forward"); next }
+        chain == "input" && $1 == "jump" && $2 == "nxsvc_input" { input_hook = 1 }
+        first && NF && $1 != "type" { forward_hook = ($1 == "jump" && $2 == "nxsvc_forward"); first = 0 }
+        chain == "output" && $1 == "ct" && $2 == "state" { output_state_seen = 1 }
+        chain == "output" && $1 == "jump" && $2 == "nxsvc_output" && !output_state_seen { output_hook = 1 }
+        NF == 3 && $2 == "\"nxsvc\"" && $3 == "drop" {
+            if (chain == "nxsvc_input" && $1 == "iifname") input_guard = 1
+            if (chain == "nxsvc_forward" && $1 == "iifname") forward_input_guard = 1
+            if (chain == "nxsvc_forward" && $1 == "oifname") forward_output_guard = 1
+        }
+        END { exit !(input_hook && forward_hook && output_hook && input_guard && forward_input_guard && forward_output_guard) }
+    '
+}
+
+live_comments() {
+    local listed chain
+
+    listed="$(
+        for chain in input forward output nxsvc_input nxsvc_forward nxsvc_output; do
+            nft -n list chain inet fw4 "$chain" 2>/dev/null || exit 1
+        done
+    )" || return 1
+    printf '%s\n' "$listed" | hooks_loaded || return 1
+    printf '%s\n' "$listed" | comments
+}
+
+fw4_absent() {
+    local tables
+
+    tables="$(nft list tables 2>/dev/null)" || return 1
+    ! printf '%s\n' "$tables" | grep -Fxq 'table inet fw4'
+}
+
+reload_fw4() {
+    fw4 reload >/dev/null 2>&1
+}
+
+cleanup() {
+    local result="$1" restored=1 current
+
+    trap '' HUP INT TERM
+    if [ "$result" -ne 0 ] && [ "$published" = 1 ]; then
+        if [ -n "$previous" ]; then
+            mv -f "$previous" "$active" || restored=0
+        else
+            rm -f "$active" || restored=0
+        fi
+        if [ "$restored" = 0 ]; then
+            printf 'nx-wireguard-firewall: could not restore the previous runtime rules\n' >&2
+            [ -z "$previous" ] || printf 'nx-wireguard-firewall: previous rules retained at %s\n' "$previous" >&2
+            previous=
+        fi
+    fi
+    if [ "$result" -ne 0 ] && [ "$restored" = 1 ] && [ "$reload_attempted" = 1 ]; then
+        if ! fw4 -q check || ! reload_fw4 ||
+           ! current="$(live_comments)" || [ "$current" != "$previous_comments" ]; then
+            printf 'nx-wireguard-firewall: could not verify the restored firewall rules\n' >&2
+        fi
+    fi
+    [ -z "$next" ] || rm -f "$next"
+    [ -z "$previous" ] || rm -f "$previous"
+    [ -z "$plan_snapshot" ] || rm -f "$plan_snapshot"
+    if [ "$result" -eq 0 ] && [ ! -L "$legacy" ] && [ -f "$legacy" ] &&
+       [ "$(stat -c '%u:%a' "$legacy" 2>/dev/null)" = 0:600 ]; then
+        rm -f "$legacy"
+    fi
+}
+
+mode=$1
+plan=
+case "$mode" in
+    client)
+        [ "$#" -eq 1 ] || { [ "$#" -eq 2 ] && [ -n "$2" ]; } || fail 'usage: client [PLAN]'
+        plan=${2-}
+        ;;
+    remove) [ "$#" -eq 1 ] || fail 'usage: remove' ;;
+    server)
+        [ "$#" -eq 3 ] || [ "$#" -eq 4 ] || { [ "$#" -eq 5 ] && [ -n "$5" ]; } ||
+            fail 'usage: server DEVICE PORT [WAN_NETWORK [PLAN]]'
+        device=$2
+        port=$3
+        wan_network=${4-wan}
+        plan=${5-}
+        case "$device" in
+            ''|lo|nxsvc|br-lan|lan|[!A-Za-z0-9_]*|*[!A-Za-z0-9_.-]*) fail 'invalid WAN device name' ;;
+        esac
+        [ "${#device}" -le 15 ] || fail 'invalid WAN device name'
+        case "$wan_network" in
+            ''|[!A-Za-z0-9_]*|*[!A-Za-z0-9_-]*) fail 'invalid WAN network name' ;;
+        esac
+        [ "${#wan_network}" -le 32 ] || fail 'invalid WAN network name'
+        case "$port" in ''|0*|*[!0-9]*) fail 'invalid WireGuard UDP port' ;; esac
+        [ "${#port}" -le 5 ] && [ "$port" -le 65535 ] || fail 'invalid WireGuard UDP port'
+        ;;
+    *) fail 'usage: client [PLAN] | server DEVICE PORT [WAN_NETWORK [PLAN]] | remove' ;;
+esac
+
+[ "$(id -u)" = 0 ] || fail 'run as root'
+private_dir "$state_dir" && private_dir "$rule_dir" || fail 'runtime directories must be root-owned and mode 0700'
+# Use a separate lock from the reconciler, which holds the parent directory.
+exec 9<"$rule_dir" || fail 'could not open the firewall directory'
+flock -x 9 || fail 'could not lock the firewall directory'
+[ "$mode" != server ] || wan_matches || fail 'device must be the active netifd uplink in the firewall WAN zone only'
+
+next=
+previous=
+plan_snapshot=
+plan_summary=
+previous_comments="$(printf '%s\n' nxsvc_input nxsvc_forward nxsvc_output)"
+desired_comments=$previous_comments
+published=0
+reload_attempted=0
+trap 'cleanup "$?"' EXIT
+trap 'exit 1' HUP INT TERM
+
+if [ -n "$plan" ]; then
+    [ ! -L "$plan" ] && [ -f "$plan" ] || fail 'expected a regular WireGuard plan file'
+    plan_snapshot="$(mktemp "$rule_dir/.plan.XXXXXX")" || fail 'could not stage a WireGuard plan'
+    head -c 131073 -- "$plan" >"$plan_snapshot" || fail 'could not copy the WireGuard plan'
+    validate_plan || fail 'WireGuard plan does not match the firewall role and listen port'
+    management_matches || fail 'management source device is outside its permitted firewall zone'
+fi
+
+if [ -e "$active" ] || [ -L "$active" ]; then
+    [ ! -L "$active" ] && [ -f "$active" ] && [ "$(stat -c '%u:%a' "$active")" = 0:600 ] ||
+        fail 'runtime rules must be a root-owned regular file with mode 0600'
+    previous_comments="$(comments <"$active")" || fail 'could not read the previous runtime rules'
+fi
+
+if [ "$mode" != remove ]; then
+    next="$(mktemp "$rule_dir/.next.XXXXXX")" || fail 'could not stage the runtime rules'
+    render_rules >"$next" || fail 'could not render the runtime rules'
+    desired_comments="$(comments <"$next")" || fail 'could not read the staged runtime rules'
+fi
+
+if { [ -z "$next" ] && [ ! -e "$active" ]; } || { [ -n "$next" ] && cmp -s "$next" "$active"; }; then
+    if current="$(live_comments)" && [ "$current" = "$desired_comments" ]; then
+        exit 0
+    fi
+else
+    if [ -f "$active" ]; then
+        previous="$(mktemp "$rule_dir/.previous.XXXXXX")" || fail 'could not stage the previous runtime rules'
+        cp "$active" "$previous" || fail 'could not copy the previous runtime rules'
+    fi
+    published=1
+    if [ -n "$next" ]; then
+        mv -f "$next" "$active" || fail 'could not install the runtime rules'
+    else
+        rm -f "$active" || fail 'could not remove the runtime rules'
+    fi
+fi
+
+# When the system firewall is stopped, removing the include is enough.
+if [ "$mode" = remove ] && fw4_absent; then
+    exit 0
+fi
+
+fw4 -q check || fail 'firewall4 rejected the rendered ruleset'
+reload_attempted=1
+reload_fw4 || fail 'firewall4 failed to reload'
+# Some firewall4 reloads can mask nft's exit status. Check the rules in the kernel.
+current="$(live_comments)" && [ "$current" = "$desired_comments" ] || fail 'could not verify the live firewall rules'
+[ "$mode" != server ] || wan_matches || fail 'WAN device changed during firewall reload'
+management_matches || fail 'management source device changed during firewall reload'

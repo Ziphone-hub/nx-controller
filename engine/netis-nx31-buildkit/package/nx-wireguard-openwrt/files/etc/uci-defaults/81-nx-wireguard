@@ -1,0 +1,3 @@
+#!/bin/sh
+
+/usr/libexec/nx-wireguard-cron install

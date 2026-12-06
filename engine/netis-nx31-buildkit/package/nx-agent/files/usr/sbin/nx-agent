@@ -1,0 +1,485 @@
+#!/bin/sh
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+umask 077
+
+state_dir=/etc/nx-agent
+run_dir=/var/run/nx-agent
+private_key=$state_dir/wireguard.key
+token_file=$state_dir/registration.token
+poll_file=$state_dir/registration.poll
+registration_file=$state_dir/registration.state
+retry_file=$run_dir/retry.state
+registration_client=/usr/sbin/nx-agent-register
+config_file=/etc/config/nx_agent
+
+fail() {
+    printf 'nx-agent: %s\n' "$*" >&2
+    exit 1
+}
+
+secure_dir() {
+    [ ! -L "$1" ] && [ -d "$1" ] &&
+        [ "$(stat -c '%u:%a' "$1" 2>/dev/null)" = 0:700 ]
+}
+
+secure_file() {
+    [ ! -L "$1" ] && [ -f "$1" ] &&
+        [ "$(stat -c '%u:%a' "$1" 2>/dev/null)" = 0:600 ]
+}
+
+file_exists() {
+    [ -e "$1" ] || [ -L "$1" ]
+}
+
+ensure_dir() {
+    if ! file_exists "$1"; then
+        mkdir -m 700 "$1" 2>/dev/null || [ -d "$1" ] || return 1
+    fi
+    secure_dir "$1"
+}
+
+restore_state_permissions() (
+    local metadata file opened=/proc/self/fd/8
+
+    if ! file_exists "$state_dir" || secure_dir "$state_dir"; then
+        return 0
+    fi
+    [ ! -L "$state_dir" ] && [ -d "$state_dir" ] || return 1
+    metadata="$(stat -c '%u:%a:%d:%i' "$state_dir" 2>/dev/null)" || return 1
+    case "$metadata" in 0:755:*) ;; *) return 1 ;; esac
+
+    # Sysupgrade can recreate the parent directory with mode 0755.
+    # Pin its inode so chmod cannot follow a replacement at the original path.
+    exec 8<"$state_dir" || return 1
+    [ -d "$opened" ] &&
+        [ "$(stat -Lc '%u:%a:%d:%i' "$opened" 2>/dev/null)" = "$metadata" ] || return 1
+    for file in "$private_key" "$token_file" "$poll_file" "$registration_file"; do
+        file="$opened/${file##*/}"
+        if file_exists "$file" && ! secure_file "$file"; then
+            return 1
+        fi
+    done
+    chmod 0700 "$opened" && secure_dir "$state_dir"
+)
+
+read_public_key() {
+    secure_dir "$state_dir" && secure_file "$private_key" || return 1
+    wg pubkey <"$private_key" 2>/dev/null
+}
+
+lock_identity() {
+    command -v stat >/dev/null 2>&1 || fail 'missing coreutils-stat package'
+    ensure_dir "$state_dir" || fail 'the state directory must be owned by root with mode 0700'
+
+    # Lock the directory itself, so no lock file can enter sysupgrade backups.
+    exec 9<"$state_dir" || fail 'could not open the state directory'
+    if ! flock -n -x 9; then
+        printf 'nx-agent: another operation is already running\n' >&2
+        exit 75
+    fi
+}
+
+init_key_locked() (
+    if file_exists "$private_key"; then
+        read_public_key >/dev/null || fail 'existing identity is invalid; the key was retained'
+        return
+    fi
+
+    temporary_key="$(mktemp "$state_dir/.wireguard.key.XXXXXX")" ||
+        fail 'could not create a temporary identity file'
+    trap 'rm -f -- "$temporary_key"' EXIT
+    trap 'exit 1' HUP INT TERM
+    wg genkey >"$temporary_key" || fail 'could not generate a WireGuard key'
+    wg pubkey <"$temporary_key" >/dev/null || fail 'generated WireGuard key did not validate'
+    mv -f -- "$temporary_key" "$private_key" || fail 'could not save the WireGuard identity'
+)
+
+init_key() {
+    lock_identity
+    init_key_locked
+}
+
+read_settings() {
+    enabled="$(uci -q get nx_agent.main.enabled)"
+    origin="$(uci -q get nx_agent.main.controller_url)"
+    origin=${origin%/}
+    wan_device="$(uci -q get nx_agent.main.wan_device)"
+}
+
+valid_wan_device() {
+    case "$1" in ''|.|..|-*|*[!A-Za-z0-9_.-]*) return 1 ;; esac
+    [ "${#1}" -le 15 ]
+}
+
+valid_token() {
+    local token
+    secure_dir "$state_dir" && secure_file "$token_file" || return 1
+    case "$(stat -c '%s' "$token_file" 2>/dev/null)" in 43|44) ;; *) return 1 ;; esac
+    token="$(cat "$token_file")" || return 1
+    case "$token" in
+        *[!A-Za-z0-9_-]*|AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA) return 1 ;;
+        *[AEIMQUYcgkosw048]) [ "${#token}" -eq 43 ] ;;
+        *) return 1 ;;
+    esac
+}
+
+read_wan_mac() {
+    local device="$wan_device" interface mac
+    if [ -z "$device" ]; then
+        interface="$(ubus call network.interface.wan status 2>/dev/null)" || return 1
+        device="$(jsonfilter -s "$interface" -e '@.device' 2>/dev/null)"
+        if [ -z "$device" ]; then
+            device="$(jsonfilter -s "$interface" -e '@.ifname' 2>/dev/null)"
+        fi
+    fi
+    valid_wan_device "$device" || return 1
+    mac="$(cat "/sys/class/net/$device/address" 2>/dev/null | tr 'A-F' 'a-f')"
+    case "$mac" in
+        00:00:00:00:00:00) return 1 ;;
+        [0-9a-f][02468ace]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f])
+            printf '%s\n' "$mac"
+            ;;
+        *) return 1 ;;
+    esac
+}
+
+write_fields() (
+    local path="$1" temporary
+    shift
+    if file_exists "$path" && ! secure_file "$path"; then
+        return 1
+    fi
+    temporary="$(mktemp "$path.XXXXXX")" || return 1
+    trap 'rm -f -- "$temporary"' EXIT
+    trap 'exit 1' HUP INT TERM
+    printf '%s\n' "$@" >"$temporary" && mv -f -- "$temporary" "$path"
+)
+
+valid_receipt() {
+    case "$1" in
+        queued|registering) return 0 ;;
+        pending)
+            case "$3" in ''|*[!a-f0-9]*) return 1 ;; esac
+            [ "${#3}" -eq 32 ] || return 1
+            case "$4" in
+                *[!0-9TZ:.-]*) return 1 ;;
+                ????-??-??T??:??:??*Z) [ "${#4}" -le 30 ] ;;
+                *) return 1 ;;
+            esac
+            ;;
+        registered)
+            case "$2" in ''|.*|*..*|*.|*[!0-9.]*) return 1 ;; esac
+            local IFS=. octet
+            set -- $2
+            [ "$#" -eq 4 ] || return 1
+            for octet do
+                [ "${#octet}" -le 3 ] && [ "$octet" -le 255 ] || return 1
+            done
+            ;;
+        *) return 1 ;;
+    esac
+}
+
+read_registration() {
+    saved_status= saved_origin= saved_wan= saved_mac= saved_key=
+    saved_address= saved_request= saved_expiry=
+    file_exists "$registration_file" || return 0
+    secure_dir "$state_dir" && secure_file "$registration_file" || return 1
+    {
+        IFS= read -r saved_status &&
+            IFS= read -r saved_origin && IFS= read -r saved_wan &&
+            IFS= read -r saved_mac && IFS= read -r saved_key &&
+            IFS= read -r saved_address && IFS= read -r saved_request &&
+            IFS= read -r saved_expiry
+    } <"$registration_file" &&
+        valid_receipt "$saved_status" "$saved_address" "$saved_request" "$saved_expiry"
+}
+
+read_retry() {
+    retry_at=0
+    registration_error=
+    secure_dir "$run_dir" && secure_file "$retry_file" || return 0
+    {
+        IFS= read -r retry_at && IFS= read -r registration_error
+    } <"$retry_file" || return 1
+    case "$retry_at" in ''|*[!0-9]*) return 1 ;; esac
+    case "$registration_error" in
+        ''|token_missing|token_invalid|wan_unavailable|client_unavailable|controller_unavailable|controller_rejected|state_invalid) ;;
+        *) return 1 ;;
+    esac
+}
+
+schedule_retry() {
+    # Allow one second of jitter around the uptime sample taken before HTTPS.
+    write_fields "$retry_file" "$((started + $1 - 1))" "$2"
+}
+
+status() {
+    local public identity enabled_json=false registration=idle token_configured=false extra=
+    read_settings
+    [ "$enabled" = 1 ] && enabled_json=true
+    if file_exists "$private_key"; then
+        if public="$(read_public_key)"; then
+            identity=ready
+        else
+            identity=invalid
+        fi
+    else
+        identity=missing
+    fi
+    valid_token && token_configured=true
+
+    if ! read_retry || ! read_registration; then
+        registration_error=state_invalid
+    fi
+    if [ "$enabled" != 1 ]; then
+        registration=disabled
+        registration_error=
+    elif [ -z "$origin" ]; then
+        registration=unconfigured
+        registration_error=
+    elif [ "$registration_error" = state_invalid ]; then
+        registration=error
+    elif [ "$saved_origin" = "$origin" ] && [ "$saved_wan" = "$wan_device" ]; then
+        if [ "$saved_status" = queued ]; then
+            registration=queued
+        elif [ "$saved_key" = "$public" ]; then
+            case "$saved_status" in
+                pending)
+                    registration=pending
+                    extra=",\"request_id\":\"$saved_request\",\"expires_at\":\"$saved_expiry\""
+                    ;;
+                registered)
+                    registration=registered
+                    registration_error=
+                    extra=",\"address\":\"$saved_address\""
+                    ;;
+            esac
+        fi
+    fi
+    if [ -n "$registration_error" ]; then
+        [ "$registration" = idle ] && registration=error
+        extra="$extra,\"registration_error\":\"$registration_error\""
+    fi
+    printf '{"enabled":%s,"identity":"%s","registration":"%s","token_configured":%s%s}\n' \
+        "$enabled_json" "$identity" "$registration" "$token_configured" "$extra"
+    [ "$identity" != invalid ]
+}
+
+save_result() {
+    local reply="$1" state address request expiry
+    state="$(jsonfilter -s "$reply" -e '@.status' 2>/dev/null)"
+    case "$state" in
+        pending)
+            request="$(jsonfilter -s "$reply" -e '@.request_id' 2>/dev/null)"
+            expiry="$(jsonfilter -s "$reply" -e '@.expires_at' 2>/dev/null)"
+            valid_receipt pending '' "$request" "$expiry" || return 1
+            if [ "$saved_status" != pending ] || [ "$saved_request" != "$request" ] || [ "$saved_expiry" != "$expiry" ]; then
+                write_fields "$registration_file" pending "$origin" "$wan_device" "$mac" "$public" '' "$request" "$expiry" ||
+                    return 1
+            fi
+            schedule_retry 30 ''
+            ;;
+        registered)
+            address="$(jsonfilter -s "$reply" -e '@.address' 2>/dev/null)"
+            valid_receipt registered "$address" '' '' || return 1
+            write_fields "$registration_file" registered "$origin" "$wan_device" "$mac" "$public" "$address" '' '' ||
+                return 1
+            rm -f -- "$poll_file" "$retry_file"
+            ;;
+        *) return 1 ;;
+    esac
+}
+
+tick() {
+    local started retry_at registration_error public mac reply rc
+    read_settings
+    [ "$enabled" = 1 ] && [ -n "$origin" ] || return 0
+    lock_identity
+    read_settings
+    [ "$enabled" = 1 ] && [ -n "$origin" ] || return 0
+    ensure_dir "$run_dir" || fail 'could not initialize the runtime state directory'
+    IFS=' ' read -r started _ </proc/uptime || fail 'could not read system uptime'
+    started=${started%%.*}
+    case "$started" in ''|*[!0-9]*) fail 'invalid system uptime' ;; esac
+    read_retry || fail 'invalid retry state'
+    [ "$started" -ge "$retry_at" ] || return 0
+    if ! valid_origin "$origin" || ! read_registration ||
+        ! init_key_locked >/dev/null 2>&1 || ! public="$(read_public_key)"; then
+        schedule_retry 60 state_invalid
+        return
+    fi
+    # A completed registration is reused on the same origin and identity.
+    if [ "$saved_status" = registered ] && [ "$saved_origin" = "$origin" ] &&
+        [ "$saved_wan" = "$wan_device" ] && [ "$saved_key" = "$public" ]; then
+        if [ "$(uci -q get nx_wireguard.main.jobs_enabled)" = 1 ] &&
+            [ -x /usr/libexec/nx-wireguard-openwrt ] &&
+            mac="$(read_wan_mac)" && [ "$mac" = "$saved_mac" ]; then
+            /usr/libexec/nx-wireguard-openwrt jobs "$saved_mac" "$saved_key" "$saved_address"
+            return
+        fi
+        return 0
+    fi
+    if [ ! -x "$registration_client" ]; then
+        schedule_retry 60 client_unavailable
+        return
+    fi
+    if ! mac="$(read_wan_mac)"; then
+        schedule_retry 60 wan_unavailable
+        return
+    fi
+    if [ "$saved_origin" != "$origin" ] || [ "$saved_wan" != "$wan_device" ] ||
+        [ "$saved_mac" != "$mac" ] || [ "$saved_key" != "$public" ]; then
+        rm -f -- "$poll_file" || return 1
+        saved_status=
+    fi
+    if file_exists "$poll_file"; then
+        if ! secure_file "$poll_file"; then
+            schedule_retry 60 state_invalid
+            return
+        fi
+        reply="$("$registration_client" status -url "$origin" -poll-file "$poll_file" 2>/dev/null)"
+        rc=$?
+        case "$rc" in
+            0) save_result "$reply" || schedule_retry 60 state_invalid; return ;;
+            3)
+                # The controller confirmed the receipt is absent or expired.
+                rm -f -- "$poll_file" || return 1
+                ;;
+            4) schedule_retry 60 controller_rejected; return ;;
+            *) schedule_retry 60 controller_unavailable; return ;;
+        esac
+    fi
+    if ! valid_token; then
+        if file_exists "$token_file"; then
+            schedule_retry 60 token_invalid
+        else
+            schedule_retry 60 token_missing
+        fi
+        return
+    fi
+    if [ "$saved_status" != registering ]; then
+        write_fields "$registration_file" registering "$origin" "$wan_device" "$mac" "$public" '' '' '' ||
+            { schedule_retry 60 state_invalid; return; }
+    fi
+    # The helper saves the polling secret before its HTTPS call. After a lost
+    # response, the next pass checks that secret before resubmitting.
+    reply="$("$registration_client" register -url "$origin" -mac "$mac" -key-file "$private_key" \
+        -token-file "$token_file" -poll-file "$poll_file" 2>/dev/null)"
+    rc=$?
+    case "$rc" in
+        0) save_result "$reply" || schedule_retry 60 state_invalid ;;
+        4) schedule_retry 60 controller_rejected ;;
+        *) schedule_retry 60 controller_unavailable ;;
+    esac
+}
+
+request_registration() {
+    lock_identity
+    read_settings
+    [ "$enabled" = 1 ] && valid_origin "$origin" || return 2
+    write_fields "$registration_file" queued "$origin" "$wan_device" '' '' '' '' '' || return 1
+    rm -f -- "$poll_file" "$retry_file"
+}
+
+valid_origin() {
+    local authority host port= label
+    case "$1" in https://*) authority=${1#https://} ;; *) return 1 ;; esac
+    authority=${authority%/}
+    case "$authority" in
+        \[*\]|\[*\]:*)
+            host=${authority%%]*}
+            host=${host#\[}
+            case "$host" in *:*) ;; *) return 1 ;; esac
+            case "$host" in *[!0-9A-Fa-f:.]*) return 1 ;; esac
+            port=${authority#*]}
+            ;;
+        *)
+            host=${authority%%:*}
+            case "$host" in ''|.*|*..*|*[!A-Za-z0-9.-]*) return 1 ;; esac
+            if [ "$host" != "$authority" ]; then
+                port=:${authority#*:}
+            fi
+            local IFS=.
+            for label in $host; do
+                case "$label" in ''|-*|*-) return 1 ;; esac
+                [ "${#label}" -le 63 ] || return 1
+            done
+            ;;
+    esac
+    [ "${#host}" -le 253 ] || return 1
+    if [ -n "$port" ]; then
+        case "$port" in :*) port=${port#:} ;; *) return 1 ;; esac
+        case "$port" in ''|*[!0-9]*) return 1 ;; esac
+        [ "${#port}" -le 5 ] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || return 1
+    fi
+}
+
+configure() (
+    local wanted_enabled="$1" wanted_origin="$2" wanted_wan="${3-}"
+    local staging staged_package staged_file candidate=
+    case "$wanted_enabled" in 0|1) ;; *) return 2 ;; esac
+    if [ -n "$wanted_origin" ]; then
+        valid_origin "$wanted_origin" || return 2
+        wanted_origin=${wanted_origin%/}
+    elif [ "$wanted_enabled" = 1 ]; then
+        return 2
+    fi
+    if [ -n "$wanted_wan" ]; then
+        valid_wan_device "$wanted_wan" || return 2
+    fi
+    lock_identity
+    ensure_dir "$run_dir" || return 1
+    [ -f "$config_file" ] && [ ! -L "$config_file" ] || return 1
+
+    # A temporary package name keeps the live package's unsaved UCI changes
+    # out of this commit. Publish the entire validated file atomically.
+    staging="$(mktemp -d "$run_dir/uci.XXXXXX")" || return 1
+    staged_package=nx_agent_${staging##*.}
+    staged_file=$staging/$staged_package
+    trap 'rm -f -- "$staged_file" "$staging/delta/$staged_package"; rmdir "$staging/delta" "$staging" 2>/dev/null; [ -z "$candidate" ] || rm -f -- "$candidate"' EXIT
+    trap 'exit 1' HUP INT TERM
+    cp "$config_file" "$staged_file" && mkdir "$staging/delta" || return 1
+    staged_uci() { uci -q -c "$staging" -C '' -t "$staging/delta" "$@"; }
+    staged_uci get "$staged_package.main" >/dev/null &&
+        staged_uci set "$staged_package.main.enabled=$wanted_enabled" &&
+        staged_uci set "$staged_package.main.controller_url=$wanted_origin" || return 1
+    if [ "$#" -eq 3 ]; then
+        staged_uci set "$staged_package.main.wan_device=$wanted_wan" || return 1
+    fi
+    staged_uci commit "$staged_package" || return 1
+    if ! cmp -s "$config_file" "$staged_file"; then
+        candidate="$(mktemp "$config_file.XXXXXX")" || return 1
+        cat "$staged_file" >"$candidate" && mv -f -- "$candidate" "$config_file" || return 1
+        rm -f -- "$retry_file"
+    fi
+)
+
+[ "$#" -ge 1 ] ||
+    fail 'usage: nx-agent {status|init-key|public-key|tick|register|request-registration|configure|restore-permissions}'
+[ "$(id -u)" -eq 0 ] || fail 'run as root'
+command=$1
+shift
+case "$command" in
+    configure)
+        [ "$#" -eq 2 ] || [ "$#" -eq 3 ] || exit 2
+        configure "$@"
+        ;;
+    status|init-key|public-key|tick|register|request-registration)
+        [ "$#" -eq 0 ] || exit 2
+        case "$command" in
+            status) status ;;
+            init-key) init_key ;;
+            public-key) read_public_key || fail 'no valid local WireGuard identity' ;;
+            tick|register) tick ;;
+            request-registration) request_registration ;;
+        esac
+        ;;
+    restore-permissions)
+        [ "$#" -eq 0 ] || exit 2
+        restore_state_permissions || fail 'unsafe state directory or restored file permissions'
+        ;;
+    *) fail 'usage: nx-agent {status|init-key|public-key|tick|register|request-registration|configure|restore-permissions}' ;;
+esac

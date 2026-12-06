@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+nx-controller/** text=auto eol=lf
+engine/** text=auto eol=lf

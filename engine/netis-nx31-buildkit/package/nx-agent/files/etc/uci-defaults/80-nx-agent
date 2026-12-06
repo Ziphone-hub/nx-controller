@@ -1,0 +1,4 @@
+#!/bin/sh
+
+/usr/sbin/nx-agent restore-permissions || exit 1
+/usr/libexec/nx-agent-cron install

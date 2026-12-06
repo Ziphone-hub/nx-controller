@@ -1,0 +1,72 @@
+# BPI-R4 Pro 8X. Copy each marked block into its own UCI file.
+# This packaged example is inert. Sections are also disabled in the example.
+# Generate a separate WireGuard key on each endpoint. Set the server private key
+# only in the BPI's root-only network configuration and use the admin peer's
+# actual public key. Keep both private keys out of logs and the firmware image.
+#
+# /etc/config/network
+config interface 'nx_admin'
+	option proto 'wireguard'
+	option auto '0'
+	option private_key ''
+	option listen_port '51821'
+	list addresses '10.251.0.1/24'
+
+config wireguard_nx_admin 'nx_admin_peer'
+	option disabled '1'
+	option public_key ''
+	option route_allowed_ips '0'
+	list allowed_ips '10.251.0.2/32'
+
+# /etc/config/firewall
+# Keep the WAN input policy closed. Change the source zone if its name differs.
+# If WireGuard uses another port, change it in both network and firewall.
+config zone 'nx_admin'
+	option name 'nx_admin'
+	list network 'nx_admin'
+	option input 'REJECT'
+	option output 'ACCEPT'
+	option forward 'REJECT'
+
+config rule 'nx_admin_handshake'
+	option name 'Allow-NX-admin-WireGuard'
+	option src 'wan'
+	option family 'ipv4'
+	option proto 'udp'
+	option dest_port '51821'
+	option target 'ACCEPT'
+	option enabled '0'
+
+config rule 'nx_admin_panel'
+	option name 'Allow-NX-panel-from-admin-peer'
+	option src 'nx_admin'
+	option family 'ipv4'
+	option src_ip '10.251.0.2/32'
+	option proto 'tcp'
+	option dest_ip '10.251.0.1'
+	option dest_port '9443'
+	option target 'ACCEPT'
+	option enabled '0'
+
+# /etc/config/nx_controller
+# Replace the existing admin section. Use the actual BPI LAN address and
+# subnet. If LAN input is restricted, permit TCP 9443 from the LAN to that
+# local address. The certificate must cover both names or IPs used by clients.
+config service 'admin'
+	option enabled '0'
+	list listen '192.168.11.1:9443'
+	list listen '10.251.0.1:9443'
+	list allow_from '192.168.11.0/24'
+	list allow_from '10.251.0.0/24'
+	option tls_cert ''
+	option tls_key ''
+
+# Check for collisions on the interface name, addresses and ports before
+# merging. Enable the WireGuard interface and peer after provisioning keys,
+# then enable the two firewall rules and the admin instance when TLS is ready.
+# The client uses 10.251.0.2/32, the BPI's public key and WAN endpoint on
+# UDP 51821. Its AllowedIPs can be limited to 10.251.0.1/32 for the panel.
+# To manage Netis over the admin tunnel, also route 10.250.0.0/20 on that
+# client, and select the admin WireGuard source with -admin-interface nx_admin
+# in the existing nx-controller wireguard-plan command. Do not configure
+# default routes.

@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="ru" data-theme="auto">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>NX Controller</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">NX</span><strong>NX Controller</strong></div>
+      <div class="preferences">
+        <label class="sr-only" for="language" data-i18n="language">Язык</label>
+        <select id="language"><option value="ru">Русский</option><option value="en">English</option></select>
+        <label class="sr-only" for="theme" data-i18n="theme">Тема</label>
+        <select id="theme">
+          <option value="auto" data-i18n="themeAuto">Авто</option>
+          <option value="light" data-i18n="themeLight">Светлая</option>
+          <option value="dark" data-i18n="themeDark">Тёмная</option>
+        </select>
+        <button id="logout" type="button" class="button secondary" data-i18n="logout" hidden>Выйти</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section id="login" class="login-layout" aria-labelledby="login-title">
+      <div class="login-card">
+        <h1 id="login-title" data-i18n="signInTitle">Вход в панель</h1>
+        <form id="login-form">
+          <label for="password" data-i18n="password">Пароль администратора</label>
+          <input id="password" type="password" autocomplete="current-password" maxlength="1024" required disabled>
+          <p id="login-message" class="message" role="status" hidden></p>
+          <button id="login-submit" class="button primary" type="submit" data-i18n="signIn" disabled>Войти</button>
+        </form>
+      </div>
+    </section>
+
+    <div id="workspace" class="workspace" hidden>
+      <nav class="navigation" aria-label="Разделы панели" data-aria-i18n="sections">
+        <button type="button" data-view="devices" data-i18n="devices" aria-current="page">Устройства</button>
+        <button type="button" data-view="groups" data-i18n="groups">Группы</button>
+        <button type="button" data-view="registrations" data-i18n="registrations">Заявки</button>
+        <button type="button" data-view="jobs" data-i18n="jobs">Задания WireGuard</button>
+        <button type="button" data-view="firmware" data-i18n="firmware">Перепрошивка</button>
+        <button type="button" data-view="audit" data-i18n="audit">Журнал</button>
+      </nav>
+
+      <div class="content">
+        <p id="notice" class="message" role="status" hidden></p>
+        <section id="devices-view" aria-labelledby="devices-title">
+          <div class="section-header">
+            <h1 id="devices-title" tabindex="-1" data-i18n="devices">Устройства</h1>
+            <button id="export" class="button secondary" type="button" data-i18n="export">Скачать CSV</button>
+          </div>
+          <div class="surface">
+            <form id="filters" class="filters">
+              <label class="search-field">
+                <span data-i18n="search">Поиск</span>
+                <input id="search" type="search" autocomplete="off" maxlength="200" data-placeholder-i18n="searchHint" placeholder="MAC, имя или IP">
+              </label>
+              <label>
+                <span data-i18n="group">Группа</span>
+                <select id="group-filter"></select>
+              </label>
+              <label>
+                <span data-i18n="state">Состояние</span>
+                <select id="state-filter">
+                  <option value="all" data-i18n="allStates">Все устройства</option>
+                  <option value="active" data-i18n="active">Активные</option>
+                  <option value="blocked" data-i18n="blocked">Заблокированные</option>
+                </select>
+              </label>
+              <div class="compact-order">
+                <label for="compact-sort" data-i18n="sort">Сортировка</label>
+                <div class="inline-controls">
+                  <select id="compact-sort">
+                    <option value="mac" data-i18n="mac">MAC</option>
+                    <option value="name" data-i18n="name">Имя</option>
+                    <option value="group" data-i18n="group">Группа</option>
+                    <option value="address" data-i18n="address">IP-адрес</option>
+                    <option value="updated" data-i18n="updated">Обновлено</option>
+                  </select>
+                  <button type="button" id="compact-direction" class="button secondary direction"></button>
+                </div>
+              </div>
+            </form>
+            <div class="bulk-actions">
+              <button id="select-visible" class="button secondary" type="button" data-i18n="selectPage">Выбрать страницу</button>
+              <button id="clear-selection" class="button secondary" type="button" data-i18n="clearSelection">Снять выбор</button>
+              <button id="bulk-block" class="button secondary" type="button" data-i18n="blockDevices">Заблокировать</button>
+              <button id="bulk-unblock" class="button secondary" type="button" data-i18n="unblockDevices">Разблокировать</button>
+              <button id="bulk-delete" class="button danger" type="button" data-i18n="delete">Удалить</button>
+              <span id="device-selection" role="status"></span>
+            </div>
+            <p id="devices-message" class="table-message" role="status" hidden></p>
+            <div class="table-wrap">
+              <table class="data-table" id="devices-table" role="table">
+                <caption class="sr-only" data-i18n="devices">Устройства</caption>
+                <thead role="rowgroup">
+                  <tr role="row">
+                    <th scope="col" role="columnheader" aria-sort="ascending"><button type="button" data-sort="mac"><span data-i18n="mac">MAC</span><span class="sort-glyph" aria-hidden="true"></span></button></th>
+                    <th scope="col" role="columnheader"><button type="button" data-sort="name"><span data-i18n="name">Имя</span><span class="sort-glyph" aria-hidden="true"></span></button></th>
+                    <th scope="col" role="columnheader"><button type="button" data-sort="group"><span data-i18n="group">Группа</span><span class="sort-glyph" aria-hidden="true"></span></button></th>
+                    <th scope="col" role="columnheader"><button type="button" data-sort="address"><span data-i18n="address">IP-адрес</span><span class="sort-glyph" aria-hidden="true"></span></button></th>
+                    <th scope="col" role="columnheader" data-i18n="availability">Доступность</th>
+                    <th scope="col" role="columnheader" data-i18n="state">Состояние</th>
+                    <th scope="col" role="columnheader"><button type="button" data-sort="updated"><span data-i18n="updated">Обновлено</span><span class="sort-glyph" aria-hidden="true"></span></button></th>
+                    <th scope="col" role="columnheader" data-i18n="actions">Действия</th>
+                  </tr>
+                </thead>
+                <tbody id="devices-body" role="rowgroup"></tbody>
+              </table>
+            </div>
+            <div class="pagination">
+              <label class="page-size"><span data-i18n="perPage">На странице</span>
+                <select id="page-size"><option>25</option><option>50</option><option>100</option><option>500</option></select>
+              </label>
+              <p id="device-count" role="status"></p>
+              <div class="page-buttons">
+                <button id="prev" type="button" class="button secondary" data-i18n="previous" disabled>Назад</button>
+                <button id="next" type="button" class="button secondary" data-i18n="next" disabled>Далее</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section id="groups-view" aria-labelledby="groups-title" hidden>
+          <div class="section-header">
+            <h1 id="groups-title" tabindex="-1" data-i18n="groups">Группы</h1>
+            <button id="create-group" class="button primary" type="button" data-i18n="createGroup">Создать группу</button>
+          </div>
+          <div class="surface">
+            <p id="groups-message" class="table-message" role="status" hidden></p>
+            <ul id="groups-list" class="resource-list"></ul>
+          </div>
+        </section>
+
+        <section id="registrations-view" aria-labelledby="registrations-title" hidden>
+          <div class="section-header">
+            <h1 id="registrations-title" tabindex="-1" data-i18n="registrations">Заявки</h1>
+            <div class="page-buttons">
+              <button id="refresh-registrations" class="button secondary" type="button" data-i18n="refresh">Обновить</button>
+              <button id="open-registration-token" class="button secondary" type="button" data-i18n="rotateToken">Заменить токен</button>
+            </div>
+          </div>
+          <div class="surface">
+            <p id="registrations-message" class="table-message" role="status" hidden></p>
+            <ul id="registrations-list" class="resource-list"></ul>
+          </div>
+        </section>
+
+        <section id="jobs-view" aria-labelledby="jobs-title" hidden>
+          <div class="section-header">
+            <h1 id="jobs-title" tabindex="-1" data-i18n="jobs">Задания WireGuard</h1>
+            <button id="refresh-jobs" class="button secondary" type="button" data-i18n="refresh">Обновить</button>
+          </div>
+          <div class="surface">
+            <form id="job-form" class="filters">
+              <label><span data-i18n="endpoint">Адрес WireGuard</span>
+                <input id="job-endpoint" maxlength="64" placeholder="203.0.113.10:51820" required>
+              </label>
+              <label class="search-field"><span data-i18n="serverPublicKey">Публичный ключ сервера</span>
+                <input id="job-public-key" maxlength="44" autocomplete="off" required>
+              </label>
+              <label><span data-i18n="jobMode">Порядок применения</span>
+                <select id="job-mode">
+                  <option value="serial" data-i18n="jobSerial">Последовательно</option>
+                  <option value="parallel" data-i18n="jobParallel">Параллельно</option>
+                </select>
+              </label>
+              <button id="job-submit" class="button primary" type="submit" data-i18n="queueJob">Поставить в очередь</button>
+            </form>
+            <div class="bulk-actions">
+              <span id="job-selection" role="status"></span>
+              <label><span data-i18n="state">Состояние</span>
+                <select id="job-filter">
+                  <option value="all" data-i18n="jobAll">Все задания</option>
+                  <option value="active" data-i18n="jobActive">В работе</option>
+                  <option value="finished" data-i18n="jobFinished">Завершённые</option>
+                </select>
+              </label>
+            </div>
+            <p id="jobs-message" class="table-message" role="status" hidden></p>
+            <ul id="jobs-list" class="resource-list"></ul>
+            <div class="pagination">
+              <p id="jobs-count" role="status"></p>
+              <div class="page-buttons">
+                <button id="jobs-prev" class="button secondary" type="button" data-i18n="previous">Назад</button>
+                <button id="jobs-next" class="button secondary" type="button" data-i18n="next">Далее</button>
+              </div>
+            </div>
+            <p id="job-detail-message" class="table-message" role="status" hidden></p>
+            <div id="job-detail" class="table-message" hidden></div>
+          </div>
+        </section>
+
+        <section id="firmware-view" aria-labelledby="firmware-title" hidden>
+          <div class="section-header">
+            <h1 id="firmware-title" tabindex="-1" data-i18n="firmware">Перепрошивка</h1>
+            <button id="refresh-firmware" class="button secondary" type="button" data-i18n="refresh">Обновить</button>
+          </div>
+          <div class="surface">
+            <p id="firmware-message" class="table-message" role="status" hidden></p>
+            <p id="firmware-target" class="table-message"></p>
+            <form id="firmware-stage" class="filters" hidden>
+              <label><span data-i18n="firmwareImage">Образ sysupgrade</span>
+                <input id="firmware-image" type="file" accept=".itb" required>
+              </label>
+              <label class="search-field"><span>SHA-256</span>
+                <input id="firmware-sha" pattern="[0-9a-fA-F]{64}" maxlength="64" autocomplete="off" required>
+              </label>
+              <label><span data-i18n="firmwareMode">Настройки устройства</span>
+                <select id="firmware-mode">
+                  <option value="keep" data-i18n="firmwareKeep">Сохранить</option>
+                  <option value="clean" data-i18n="firmwareClean">Чистая установка</option>
+                </select>
+              </label>
+              <label><span data-i18n="terminalPassword">Пароль root на Netis</span>
+                <input id="firmware-stage-password" type="password" autocomplete="off" maxlength="1024" required>
+              </label>
+              <button id="firmware-stage-button" class="button primary" type="submit" data-i18n="firmwareStage">Проверить образ</button>
+            </form>
+            <div id="firmware-operation" class="table-message" hidden></div>
+            <form id="firmware-apply" class="filters" hidden>
+              <label><span data-i18n="terminalPassword">Пароль root на Netis</span>
+                <input id="firmware-apply-password" type="password" autocomplete="off" maxlength="1024" required>
+              </label>
+              <label><input id="firmware-confirm" type="checkbox" required>
+                <span data-i18n="firmwareConfirm">Подтверждаю запуск перепрошивки</span>
+              </label>
+              <label id="firmware-clean-field" hidden><input id="firmware-confirm-clean" type="checkbox">
+                <span data-i18n="firmwareConfirmClean">Подтверждаю удаление настроек Netis</span>
+              </label>
+              <button id="firmware-apply-button" class="button danger" type="submit" data-i18n="firmwareApply">Прошить</button>
+              <button id="firmware-discard" class="button secondary" type="button" data-i18n="firmwareDiscard">Удалить загруженный образ</button>
+            </form>
+            <div id="firmware-release-field" class="bulk-actions" hidden>
+              <button id="firmware-release" class="button secondary" type="button" data-i18n="firmwareRelease">Подтвердить завершение проверки</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="audit-view" aria-labelledby="audit-title" hidden>
+          <div class="section-header">
+            <h1 id="audit-title" tabindex="-1" data-i18n="audit">Журнал</h1>
+            <button id="refresh-audit" class="button secondary" type="button" data-i18n="refresh">Обновить</button>
+          </div>
+          <div class="surface">
+            <p id="audit-message" class="table-message" role="status" hidden></p>
+            <ul id="audit-list" class="resource-list"></ul>
+            <div class="pagination">
+              <p id="audit-count" role="status"></p>
+              <div class="page-buttons">
+                <button id="audit-prev" class="button secondary" type="button" data-i18n="previous">Назад</button>
+                <button id="audit-next" class="button secondary" type="button" data-i18n="next">Далее</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <dialog id="registration-token-dialog" aria-labelledby="registration-token-title">
+    <form id="registration-token-form">
+      <h2 id="registration-token-title" data-i18n="registrationToken">Токен регистрации</h2>
+      <p id="registration-token-notice" class="dialog-description" data-i18n="rotateTokenNotice">Старый токен перестанет действовать сразу. Новый токен покажется один раз.</p>
+      <div id="registration-token-result" hidden>
+        <p class="dialog-description" data-i18n="newTokenNotice">Скопируйте токен перед закрытием окна.</p>
+        <label>
+          <span data-i18n="newToken">Новый токен</span>
+          <input id="registration-token-value" class="mono" type="text" autocomplete="off" spellcheck="false" readonly>
+        </label>
+      </div>
+      <p id="registration-token-message" class="message" role="status" hidden></p>
+      <div class="dialog-actions">
+        <button id="close-registration-token" class="button secondary" type="button" data-i18n="close" autofocus>Закрыть</button>
+        <button id="submit-registration-token" class="button primary" type="submit" data-i18n="rotateToken">Заменить токен</button>
+        <button id="copy-registration-token" class="button primary" type="button" data-i18n="copySSH" hidden>Копировать</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="action-dialog" aria-labelledby="dialog-title">
+    <form id="dialog-form">
+      <h2 id="dialog-title"></h2>
+      <p id="dialog-description" class="dialog-description" hidden></p>
+      <label id="dialog-text-field" hidden>
+        <span data-i18n="name">Имя</span>
+        <input id="dialog-name" type="text" autocomplete="off" maxlength="160">
+      </label>
+      <label id="dialog-group-field" hidden>
+        <span data-i18n="group">Группа</span>
+        <select id="dialog-group"></select>
+      </label>
+      <p id="dialog-error" class="message error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button id="dialog-cancel" class="button secondary" type="button" data-i18n="cancel">Отмена</button>
+        <button id="dialog-submit" class="button primary" type="submit" data-i18n="save">Сохранить</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="management-dialog" aria-labelledby="management-title" aria-describedby="management-device">
+    <div class="management-body">
+      <h2 id="management-title" data-i18n="manage">Управление</h2>
+      <p id="management-device" class="dialog-description mono"></p>
+      <p id="management-status" class="message" role="status" hidden></p>
+      <div id="management-options" class="management-body" hidden>
+        <div class="management-actions">
+          <a id="management-luci" class="button secondary" target="_blank" rel="noopener noreferrer" data-i18n="openLuCI">Открыть LuCI в новой вкладке</a>
+          <button id="management-luci-proxy" class="button secondary" type="button" data-i18n="luciProxy" hidden>LuCI через контроллер</button>
+          <button id="management-terminal" class="button secondary" type="button" data-i18n="webTerminal" hidden>Веб-терминал</button>
+          <button id="management-firmware" class="button secondary" type="button" data-i18n="firmware" hidden>Перепрошивка</button>
+        </div>
+        <div>
+          <label for="management-command" data-i18n="sshCommand">Команда SSH</label>
+          <div class="management-command">
+            <input id="management-command" class="mono" type="text" readonly spellcheck="false">
+            <button type="button" id="management-copy" class="button secondary" data-i18n="copySSH">Копировать</button>
+          </div>
+        </div>
+        <p class="dialog-description" data-i18n="sshHostKey">При первом подключении сверьте отпечаток ключа SSH устройства.</p>
+        <p id="management-copy-status" class="message" role="status" hidden></p>
+      </div>
+      <div class="dialog-actions">
+        <button id="management-close" class="button secondary" type="button" data-i18n="close" autofocus>Закрыть</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="luci-proxy-dialog" aria-labelledby="luci-proxy-title" aria-describedby="luci-proxy-device">
+    <div class="luci-proxy-heading">
+      <div>
+        <h2 id="luci-proxy-title" data-i18n="luciProxy">LuCI через контроллер</h2>
+        <p id="luci-proxy-device" class="dialog-description mono"></p>
+      </div>
+      <button id="luci-proxy-close" class="button secondary" type="button" data-i18n="close" autofocus>Закрыть</button>
+    </div>
+    <div id="luci-proxy-choices" class="management-actions luci-proxy-body">
+      <button id="luci-proxy-inline" class="button primary" type="button" data-i18n="luciProxyInline">Открыть в панели</button>
+      <button id="luci-proxy-prepare-tab" class="button secondary" type="button" data-i18n="luciProxyPrepareTab">Подготовить новую вкладку</button>
+    </div>
+    <p id="luci-proxy-status" class="message luci-proxy-body" role="status" hidden></p>
+    <div id="luci-proxy-frame" class="luci-proxy-body" hidden></div>
+    <div id="luci-proxy-tab" class="management-body luci-proxy-body" hidden>
+      <div class="management-actions">
+        <button id="luci-proxy-open-tab" class="button primary" type="button" data-i18n="luciProxyOpenTab">Открыть вкладку LuCI</button>
+      </div>
+      <p class="dialog-description" data-i18n="luciProxyTabHint">Выход из панели завершает сеанс LuCI в новой вкладке.</p>
+    </div>
+  </dialog>
+
+  <dialog id="terminal-dialog" aria-labelledby="terminal-title" aria-describedby="terminal-device">
+    <div class="terminal-heading">
+      <div>
+        <h2 id="terminal-title" data-i18n="webTerminal">Веб-терминал</h2>
+        <p id="terminal-device" class="dialog-description mono"></p>
+      </div>
+      <button id="terminal-close" class="button secondary" type="button" data-i18n="close" autofocus>Закрыть</button>
+    </div>
+    <form id="terminal-form" method="dialog" autocomplete="off" hidden>
+      <label for="terminal-password">
+        <span data-i18n="terminalPassword">Пароль root на Netis</span>
+        <input id="terminal-password" type="password" autocomplete="off" maxlength="1024" required disabled>
+      </label>
+      <div class="dialog-actions">
+        <button id="terminal-connect" class="button primary" type="submit" data-i18n="terminalConnect" disabled>Подключиться</button>
+      </div>
+    </form>
+    <p id="terminal-status" class="message" role="status" hidden></p>
+    <div id="terminal-screen" hidden>
+      <div id="terminal-canvas" data-aria-i18n="webTerminal" role="region" aria-label="Веб-терминал"></div>
+    </div>
+    <p id="terminal-hint" class="dialog-description" data-i18n="terminalCloseHint" hidden>Shift+Esc закрывает терминал.</p>
+  </dialog>
+</body>
+</html>
