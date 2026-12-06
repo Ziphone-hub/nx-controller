@@ -1,0 +1,532 @@
+#!/bin/sh
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+umask 077
+
+. /lib/functions/network.sh
+
+runtime=/var/run/nx-wireguard
+active=$runtime/active
+previous=$runtime/previous
+paused=$runtime/paused
+standby_window=$runtime/standby-window
+standby_selection=/etc/nx-wireguard/standby-endpoint
+primary_proof=/etc/nx-wireguard/primary-proof
+board_file=/tmp/sysinfo/board_name
+uptime_file=/proc/uptime
+core=/usr/sbin/nx-wireguard
+firewall=/usr/libexec/nx-wireguard-firewall
+candidate=
+restored_primary=0
+
+fail() {
+    printf 'nx-wireguard-openwrt: %s\n' "$*" >&2
+    return 1
+}
+
+secure_dir() {
+    [ ! -L "$1" ] && [ -d "$1" ] &&
+        [ "$(stat -c '%u:%a' "$1" 2>/dev/null)" = 0:700 ]
+}
+
+has_state() {
+    [ -e "$1" ] || [ -L "$1" ]
+}
+
+discard() {
+    [ -n "$1" ] && has_state "$1" || return 0
+    secure_dir "$1" || return 1
+    rm -f -- "$1/plan.json" "$1/endpoint-plan.json" "$1/private.key" "$1/parameters" || return 1
+    rmdir -- "$1"
+}
+
+load_parameters() {
+    secure_dir "$1" || return 1
+    [ ! -L "$1/parameters" ] && [ -f "$1/parameters" ] || return 1
+    {
+        IFS= read -r role && IFS= read -r wan_network &&
+            IFS= read -r wan_device && IFS= read -r wan_gateway &&
+            IFS= read -r listen_port
+    } <"$1/parameters" || return 1
+    case "$role" in server|client) ;; *) return 1 ;; esac
+}
+
+effective_plan() {
+    local alternate="$1/endpoint-plan.json"
+    if has_state "$alternate"; then
+        [ ! -L "$alternate" ] && [ -f "$alternate" ] || return 1
+        printf '%s\n' "$alternate"
+    else
+        printf '%s\n' "$1/plan.json"
+    fi
+}
+
+run_core() {
+    local verb="$1" snapshot="$2" plan
+    shift 2
+    plan="$(effective_plan "$snapshot")" || return 1
+    set -- "$verb" -plan "$plan" "$@"
+    if [ "$role" = client ]; then
+        set -- "$@" -wan-if "$wan_device"
+        [ -z "$wan_gateway" ] || set -- "$@" -wan-gateway "$wan_gateway"
+    fi
+    if [ "$verb" = restore-confirmed ]; then
+        "$core" "$@" 3<&9
+    else
+        "$core" "$@"
+    fi
+}
+
+allow_firewall() {
+    local plan
+    plan="$(effective_plan "$1")" || return 1
+
+    if [ "$role" = server ]; then
+        "$firewall" server "$wan_device" "$listen_port" "$wan_network" "$plan"
+    else
+        "$firewall" client "$plan"
+    fi
+}
+
+deactivate() {
+    local start_status result=0
+    # Close the WAN pinhole before removing a serving socket.
+    # A rejected firewall reload must not prevent closing the socket.
+    "$firewall" remove || result=1
+    has_state "$active" || return "$result"
+    load_parameters "$active" || return 1
+    run_core status "$active" >/dev/null 2>&1
+    start_status=$?
+    if [ "$start_status" -ne 3 ]; then
+        # remove verifies ownership, including on an interface that is down.
+        run_core remove "$active" || return 1
+    fi
+    return "$result"
+}
+
+activate() {
+    local snapshot="$1" method=${2:-apply}
+    load_parameters "$snapshot" || return 1
+    if [ "$role" = client ] && ! allow_firewall "$snapshot"; then
+        return 1
+    fi
+    set -- -key-file "$snapshot/private.key"
+    [ "$method" != apply ] || set -- "$@" -timeout 10s
+    if ! run_core "$method" "$snapshot" "$@"; then
+        "$firewall" remove || return 1
+        return 1
+    fi
+    if [ "$role" = server ]; then
+        if ! allow_firewall "$snapshot"; then
+            # No successful service is reported if firewall4 did not load the rule.
+            deactivate || return 1
+            return 1
+        fi
+        # The jobs listener is bound to the interface index and must be refreshed.
+        ubus call service event '{"type":"nx.wireguard.server_ready","data":{}}' >/dev/null 2>&1 ||
+            printf 'nx-wireguard-openwrt: could not notify procd about the active server interface\n' >&2
+    fi
+}
+
+netis_board() {
+    [ "$(cat "$board_file" 2>/dev/null)" = 'netis,nx31' ]
+}
+
+standby_configured() {
+    netis_board && [ "$(uci -q get nx_wireguard.main.standby_enabled)" = 1 ] &&
+        [ -n "$(uci -q get nx_wireguard.main.standby_endpoint)" ]
+}
+
+primary_snapshot_eligible() {
+    local snapshot="$1" plan
+    standby_configured && [ "$role" = client ] && ! has_state "$standby_selection" &&
+        ! has_state "$snapshot/endpoint-plan.json" || return 1
+    plan="$(installed_plan)"
+    ! has_state "$plan.job.json" && [ ! -L "$plan" ] && [ -f "$plan" ] &&
+        cmp -s "$snapshot/plan.json" "$plan"
+}
+
+primary_digest() {
+    local snapshot="$1" plan_hash public digest
+    plan_hash="$(sha256sum <"$snapshot/plan.json")" || return 1
+    public="$(wg pubkey <"$snapshot/private.key")" || return 1
+    digest="$(printf 'nx-wireguard-primary-v1\n%s\n%s\n' "${plan_hash%% *}" "$public" | sha256sum)" || return 1
+    printf '%s\n' "${digest%% *}"
+}
+
+secure_primary_proof() {
+    [ ! -L "$primary_proof" ] && [ -f "$primary_proof" ] &&
+        [ "$(stat -c '%u:%a:%h' "$primary_proof" 2>/dev/null)" = 0:600:1 ]
+}
+
+read_primary_proof() {
+    local digest
+    secure_primary_proof && [ "$(stat -c '%s' "$primary_proof" 2>/dev/null)" = 65 ] || return 1
+    IFS= read -r digest <"$primary_proof" || return 1
+    case "$digest" in ''|*[!0-9a-f]*) return 1 ;; esac
+    [ "${#digest}" = 64 ] || return 1
+    printf '%s\n' "$digest"
+}
+
+save_primary_proof() {
+    local snapshot="$1" digest temporary
+    primary_snapshot_eligible "$snapshot" || return 0
+    secure_dir "${primary_proof%/*}" || return 1
+    digest="$(primary_digest "$snapshot")" || return 1
+    if has_state "$primary_proof"; then
+        secure_primary_proof || return 1
+        [ "$digest" != "$(read_primary_proof)" ] || return 0
+    fi
+    temporary="$(mktemp "$primary_proof.XXXXXX")" || return 1
+    if ! printf '%s\n' "$digest" >"$temporary" || ! mv -- "$temporary" "$primary_proof"; then
+        rm -f -- "$temporary"
+        return 1
+    fi
+    sync
+}
+
+has_primary_proof() {
+    local snapshot="$1" saved digest
+    primary_snapshot_eligible "$snapshot" && secure_dir "${primary_proof%/*}" || return 1
+    saved="$(read_primary_proof)" && digest="$(primary_digest "$snapshot")" && [ "$saved" = "$digest" ]
+}
+
+read_selection() {
+    local endpoint extra=
+    secure_dir "${standby_selection%/*}" && [ ! -L "$standby_selection" ] && [ -f "$standby_selection" ] &&
+        [ "$(stat -c '%u:%a:%h' "$standby_selection" 2>/dev/null)" = 0:600:1 ] || return 1
+    { IFS= read -r endpoint && ! IFS= read -r extra && [ -z "$extra" ]; } <"$standby_selection" || return 1
+    [ -n "$endpoint" ] || return 1
+    printf '%s\n' "$endpoint"
+}
+
+commit_selection() {
+    local mode="$1" endpoint="$2" temporary
+    secure_dir "${standby_selection%/*}" || return 1
+    case "$mode" in
+        standby)
+            ! has_state "$standby_selection" || return 1
+            temporary="$(mktemp "$standby_selection.XXXXXX")" || return 1
+            if ! printf '%s\n' "$endpoint" >"$temporary" || ! mv -- "$temporary" "$standby_selection"; then
+                rm -f -- "$temporary"
+                return 1
+            fi
+            ;;
+        primary)
+            read_selection >/dev/null && rm -- "$standby_selection" || return 1
+            ;;
+    esac
+    sync
+}
+
+prepare() {
+    local plan_file key_file summary size transition=${2:-} endpoint=
+    plan_file=${1:-$(uci -q get nx_wireguard.main.plan_file)}
+    plan_file=${plan_file:-/etc/nx-wireguard/plan.json}
+    key_file="$(uci -q get nx_wireguard.main.key_file)"
+    wan_network="$(uci -q get nx_wireguard.main.wan_network)"
+    wan_network=${wan_network:-wan}
+    case "$wan_network" in *[!A-Za-z0-9_]*) return 1 ;; esac
+    [ "${#wan_network}" -le 15 ] || return 1
+    case "$plan_file" in /*) ;; *) return 1 ;; esac
+    [ ! -L "$plan_file" ] && [ -f "$plan_file" ] || return 1
+    size="$(stat -c '%s' "$plan_file" 2>/dev/null)" || return 1
+    [ "$size" -le 131072 ] || return 1
+    candidate="$(mktemp -d "$runtime/candidate.XXXXXX")" || return 1
+    cp -- "$plan_file" "$candidate/plan.json" || return 1
+    summary="$("$core" validate -plan "$candidate/plan.json")" || return 1
+    role="$(jsonfilter -s "$summary" -e '@.role')"
+    listen_port="$(jsonfilter -s "$summary" -e '@.listen_port')"
+    case "$role" in
+        client) key_file=${key_file:-/etc/nx-agent/wireguard.key} ;;
+        server) key_file=${key_file:-/etc/nx-wireguard/server.key} ;;
+        *) return 1 ;;
+    esac
+    if [ -n "$transition" ]; then
+        [ "$role" = client ] && netis_board || return 1
+        [ "$transition" != standby ] || endpoint="$3"
+    elif [ "$role" = client ] && netis_board && has_state "$standby_selection"; then
+        endpoint="$(read_selection)" || return 1
+    fi
+    if [ -n "$endpoint" ]; then
+        "$core" with-endpoint -plan "$candidate/plan.json" -endpoint "$endpoint" >"$candidate/endpoint-plan.json" || return 1
+    fi
+    case "$key_file" in /*) ;; *) return 1 ;; esac
+    [ ! -L "$key_file" ] && [ -f "$key_file" ] &&
+        [ "$(stat -c '%u:%a' "$key_file" 2>/dev/null)" = 0:600 ] || return 1
+    size="$(stat -c '%s' "$key_file" 2>/dev/null)" || return 1
+    [ "$size" -le 46 ] || return 1
+    cp -- "$key_file" "$candidate/private.key" || return 1
+    "$core" validate -plan "$candidate/plan.json" -key-file "$candidate/private.key" >/dev/null || return 1
+    network_flush_cache
+    network_is_up "$wan_network" && network_get_device wan_device "$wan_network" || return 3
+    wan_gateway=
+    if [ "$role" = client ]; then
+        network_get_gateway wan_gateway "$wan_network"
+    fi
+    printf '%s\n' "$role" "$wan_network" "$wan_device" "$wan_gateway" "$listen_port" >"$candidate/parameters"
+}
+
+equivalent() {
+    local item
+    for item in plan.json private.key parameters; do
+        cmp -s "$active/$item" "$candidate/$item" || return 1
+    done
+    if has_state "$active/endpoint-plan.json" || has_state "$candidate/endpoint-plan.json"; then
+        cmp -s "$active/endpoint-plan.json" "$candidate/endpoint-plan.json"
+    fi
+}
+
+service_enabled() {
+    [ "$(uci -q get nx_wireguard.main.enabled)" = 1 ] &&
+        [ "$(uci -q get nx_controller.main.mode)" != off ]
+}
+
+reconcile() {
+    local rc existing=0 transition=${3:-} endpoint=${4:-} restore_method=apply
+    if ! service_enabled; then
+        deactivate && discard "$active" && discard "$previous"
+        return
+    fi
+    [ ! -e "$paused" ] || return 0
+    if has_state "$active"; then
+        load_parameters "$active" || return 1
+        if run_core status "$active" >/dev/null 2>&1; then
+            if allow_firewall "$active"; then
+                existing=1
+                [ "$1" != retry ] || return 0
+            else
+                deactivate || return 1
+            fi
+        fi
+    fi
+    prepare "${2:-}" "$transition" "$endpoint"
+    rc=$?
+    case "$rc" in
+        0) ;;
+        3) deactivate && discard "$active" && discard "$previous"; return ;;
+        *) fail 'invalid service plan or private key'; return ;;
+    esac
+    if [ "$existing" -eq 1 ] && [ -z "$transition" ] && equivalent; then
+        return 0
+    fi
+    deactivate || return 1
+    if [ "$existing" -eq 1 ]; then
+        discard "$previous" && mv -- "$active" "$previous" || return 1
+    else
+        discard "$active" || return 1
+    fi
+    mv -- "$candidate" "$active" || return 1
+    candidate=
+    if activate "$active"; then
+        if [ -z "$transition" ] || commit_selection "$transition" "$endpoint"; then
+            if [ -z "$transition" ] && [ "$command" != job-plan ] && ! save_primary_proof "$active"; then
+                printf 'nx-wireguard-openwrt: could not save the confirmed primary plan\n' >&2
+            fi
+            discard "$previous"
+            return
+        fi
+        fail 'could not persist the verified standby selection'
+    elif [ "$existing" -eq 0 ] && [ -z "$transition" ] && [ "$command" != job-plan ] &&
+        has_primary_proof "$active" && deactivate && activate "$active" restore-confirmed; then
+        # Reinstall just this previously authenticated client so the watchdog
+        # can measure a local outage even after the primary failed at boot.
+        restored_primary=1
+        discard "$previous"
+        return
+    fi
+    deactivate && discard "$active" || return 1
+    if has_state "$previous"; then
+        mv -- "$previous" "$active" || return 1
+        [ -z "$transition" ] || restore_method=restore-confirmed
+        if ! activate "$active" "$restore_method"; then
+            deactivate && discard "$active"
+            fail 'could not restore the previous WireGuard configuration'
+            return
+        fi
+        fail 'new WireGuard configuration failed; previous configuration restored'
+        return
+    fi
+    fail 'could not activate the service tunnel'
+}
+
+installed_plan() {
+    local path
+    path="$(uci -q get nx_wireguard.main.plan_file)"
+    printf '%s\n' "${path:-/etc/nx-wireguard/plan.json}"
+}
+
+reset_standby_window() {
+    ! has_state "$standby_window" || rm -f -- "$standby_window"
+}
+
+watch_standby() {
+    local plan endpoint now rest whole fraction since last
+    if ! standby_configured ||
+        ! service_enabled || has_state "$paused" || has_state "$standby_selection"; then
+        reset_standby_window
+        return
+    fi
+    plan="$(installed_plan)"
+    endpoint="$(uci -q get nx_wireguard.main.standby_endpoint)"
+    if [ -z "$endpoint" ] || has_state "$plan.job.json" || ! load_parameters "$active" || [ "$role" != client ] ||
+        ! cmp -s "$active/plan.json" "$plan" || has_state "$active/endpoint-plan.json" ||
+        ! run_core status "$active" >/dev/null 2>&1 || ! command -v ping >/dev/null 2>&1; then
+        reset_standby_window
+        return
+    fi
+    if ping -4 -n -c 1 -w 1 -I nxsvc 10.250.0.1 >/dev/null 2>&1; then
+        reset_standby_window && save_primary_proof "$active"
+        return
+    fi
+    read -r now rest <"$uptime_file" || return 1
+    whole=${now%%.*}
+    fraction=${now#*.}
+    case "$whole" in ''|*[!0-9]*) return 1 ;; esac
+    case "$fraction" in [0-9][0-9]) ;; *) return 1 ;; esac
+    now=$((whole * 100 + 1$fraction - 100))
+    if [ -f "$standby_window" ] && [ ! -L "$standby_window" ]; then
+        read -r since last <"$standby_window"
+        [ -n "$since" ] && [ -n "$last" ] || { since="$now"; last="$now"; }
+        case "$since$last" in *[!0-9]*) since="$now"; last="$now" ;; esac
+        # A long gap (missed cron tick, downed service or active job) breaks the observation period.
+        if [ "$now" -lt "$last" ] || [ "$((now - last))" -gt 9000 ] || [ "$last" -lt "$since" ]; then
+            since="$now"
+        fi
+    else
+        since="$now"
+    fi
+    [ ! -L "$standby_window" ] || return 1
+    printf '%s %s\n' "$since" "$now" >"$standby_window" || return 1
+    if [ "$((now - since))" -ge 18000 ]; then
+        reset_standby_window || return 1
+        reconcile reload "$plan" standby "$endpoint"
+    fi
+}
+
+watch_after_restore() {
+    [ "$restored_primary" != 1 ] || watch_standby
+}
+
+return_primary() {
+    local plan
+    netis_board && service_enabled && ! has_state "$paused" || return 1
+    read_selection >/dev/null || return 1
+    plan="$(installed_plan)"
+    ! has_state "$plan.job.json" || { fail 'a WireGuard job still requires recovery'; return; }
+    reset_standby_window && reconcile reload "$plan" primary
+}
+
+# Called by the queue worker with a duplicate of the service's locked directory
+# on fd 3. Direct trial paths never replace the persistent boot plan here.
+activate_job_plan() {
+    local path="$1" persistent
+    service_enabled && [ ! -e "$paused" ] || return 1
+    ! has_state "$standby_selection" || return 1
+    persistent="$(installed_plan)"
+    if [ "$path" != "$persistent" ]; then
+        [ "${path%/*}" = "$runtime" ] || return 1
+        case "${path##*/}" in job-plan.*) ;; *) return 1 ;; esac
+    fi
+    reset_standby_window || return 1
+    reconcile reload "$path" || return 1
+    has_state "$active" && cmp -s "$path" "$active/plan.json" &&
+        load_parameters "$active" && [ "$role" = client ] && run_core status "$active" >/dev/null
+}
+
+run_queue() {
+    local plan ca key status
+    [ "$(uci -q get nx_wireguard.main.jobs_enabled)" = 1 ] || return 0
+    service_enabled && [ ! -e "$paused" ] || return 0
+    plan="$(installed_plan)"
+    case "$plan" in /etc/*|/overlay/*) ;; *) fail 'jobs require a persistent client plan'; return ;; esac
+    if netis_board && has_state "$standby_selection"; then return 0; fi
+    ca="$(uci -q get nx_wireguard.main.job_ca_file)"
+    ca=${ca:-/etc/nx-wireguard/jobs-ca.pem}
+    key="$(uci -q get nx_wireguard.main.key_file)"
+    key=${key:-/etc/nx-agent/wireguard.key}
+    # Keep fd 9 in this shell and pass an explicit duplicate as fd 3 to Go.
+    "$core" queue -plan "$plan" -key-file "$key" -ca-file "$ca" \
+        -mac "$1" -public-key "$2" -address "$3" 3<&9
+    status=$?
+    if [ "$status" -ne 0 ] && has_state "$plan.job.json"; then
+        # A terminated worker can leave a trial installed in the kernel.
+        # Restore the persistent plan even if the worker could not report it.
+        reconcile reload || return 1
+    fi
+    return "$status"
+}
+
+[ "$#" -ge 1 ] && [ "$(id -u)" -eq 0 ] || exit 1
+command=$1
+case "$command" in
+    start|stop|reload|retry|status|return-primary) [ "$#" -eq 1 ] || exit 2 ;;
+    jobs) [ "$#" -eq 4 ] || exit 2 ;;
+    job-plan) [ "$#" -eq 2 ] || exit 2 ;;
+    *) exit 2 ;;
+esac
+if [ "$command" = retry ]; then
+    /etc/init.d/nx-wireguard enabled || exit 0
+    if ! service_enabled &&
+        ! has_state "$active" && ! has_state "$previous" &&
+        ! has_state "$runtime/firewall.d/active-v2.nft" && ! has_state "$runtime/firewall.d/active.nft"; then
+        exit 0
+    fi
+fi
+if ! has_state "$runtime"; then
+    if [ "$command" = status ]; then exit 3; fi
+    mkdir -m 700 -- "$runtime" 2>/dev/null || [ -d "$runtime" ] || exit 1
+fi
+secure_dir "$runtime" || exit 1
+if [ "$command" = job-plan ]; then
+    expected_lock="$(stat -c '%d:%i' "$runtime")" || exit 1
+    inherited_lock="$(stat -Lc '%d:%i' /proc/self/fd/3 2>/dev/null)" || exit 1
+    [ "$expected_lock" = "$inherited_lock" ] && flock -n -x 3 || exit 1
+    trap 'discard "$candidate"' EXIT
+    trap 'exit 1' HUP INT TERM
+    activate_job_plan "$2"
+    exit $?
+fi
+exec 9<"$runtime" || exit 1
+attempt=0
+until flock -n -x 9; do
+    case "$command" in retry|jobs) exit 0 ;; esac
+    attempt=$((attempt + 1))
+    [ "$attempt" -lt 25 ] || exit 75
+    sleep 1
+done
+trap 'discard "$candidate"' EXIT
+trap 'exit 1' HUP INT TERM
+
+case "$command" in
+    start)
+        rm -f -- "$paused" && reset_standby_window && reconcile start && watch_after_restore
+        ;;
+    stop)
+        : >"$paused" && reset_standby_window && deactivate && discard "$active" && discard "$previous"
+        ;;
+    reload)
+        reset_standby_window && reconcile reload && watch_after_restore
+        ;;
+    retry)
+        if has_state "$(installed_plan).job.json"; then
+            reset_standby_window && reconcile reload
+        elif reconcile retry; then
+            watch_standby
+        else
+            reset_standby_window
+            exit 1
+        fi
+        ;;
+    return-primary)
+        return_primary
+        ;;
+    jobs)
+        run_queue "$2" "$3" "$4"
+        ;;
+    status)
+        has_state "$active" || exit 3
+        load_parameters "$active" && run_core status "$active"
+        ;;
+esac

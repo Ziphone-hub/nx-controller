@@ -1,0 +1,109 @@
+#!/bin/sh
+
+nx_fail() {
+    printf '%s: %s\n' "${0##*/}" "$*" >&2
+    exit 1
+}
+
+nx_require_root() {
+    [ "$(id -u)" -eq 0 ] || nx_fail 'Run this command as root.'
+    nx_controller="$(uci -q get nx_backup.main.controller || :)"
+    nx_controller="${nx_controller:-/usr/sbin/nx-controller}"
+    case "$nx_controller" in
+        /*) ;;
+        *) nx_fail 'Set nx_backup.main.controller to an absolute executable path.' ;;
+    esac
+    [ -f "$nx_controller" ] && [ -x "$nx_controller" ] ||
+        nx_fail 'Install the nx-controller binary from the same release kit.'
+}
+
+nx_backup_lock() {
+    local directory=/var/run/nx-backup
+    if [ ! -e "$directory" ]; then
+        mkdir -m 700 -- "$directory" 2>/dev/null || [ -d "$directory" ] || return 1
+    fi
+    [ -d "$directory" ] && [ ! -L "$directory" ] &&
+        [ "$(stat -c '%u %a' -- "$directory")" = '0 700' ] || return 1
+    [ ! -L "$directory/lock" ] || return 1
+    exec 9>>"$directory/lock" || return 1
+    flock -n -x 9 || return 75
+}
+
+nx_enter_volume() {
+    local path="$1" canonical device system_device source
+    case "$path" in
+        /*) ;;
+        *) nx_fail 'Specify an absolute data volume mountpoint.' ;;
+    esac
+    canonical="$(readlink -f -- "$path")" || nx_fail 'Cannot resolve the data volume.'
+    [ "$path" = "$canonical" ] && [ "$path" != / ] && [ -d "$path" ] ||
+        nx_fail 'Specify the canonical mountpoint of a separate data volume.'
+
+    # Keep a reference to the mounted filesystem before checking its source.
+    # All writes below are relative to this directory.
+    cd -- "$path" || nx_fail 'Cannot enter the data volume.'
+    source="$(NX_BACKUP_PATH="$path" awk '
+        function decode(value, out, i, c, esc) {
+            out = ""
+            for (i = 1; i <= length(value); ++i) {
+                c = substr(value, i, 1)
+                if (c == "\\") {
+                    esc = substr(value, i + 1, 3)
+                    if (esc == "040") c = " "
+                    else if (esc == "011") c = "\t"
+                    else if (esc == "012") c = "\n"
+                    else if (esc == "134") c = "\\"
+                    else return ""
+                    i += 3
+                }
+                out = out c
+            }
+            return out
+        }
+        decode($5) == ENVIRON["NX_BACKUP_PATH"] {
+            matches++
+            if ($4 != "/" || !index("," $6 ",", ",rw,")) next
+            for (i = 7; i + 3 <= NF; ++i) {
+                if ($i != "-") continue
+                if (index("," $(i + 3) ",", ",rw,")) source = decode($(i + 2))
+                break
+            }
+        }
+        END { if (matches == 1 && source ~ /^\/dev\//) print source; else exit 1 }
+    ' /proc/self/mountinfo)" || nx_fail 'The requested path is not a read/write block-device mount.'
+    [ -b "$source" ] || nx_fail 'The mounted block device is unavailable.'
+    device="$(stat -c '%d' -- .)" || nx_fail 'Cannot identify the mounted filesystem.'
+    [ "$device" = "$(stat -c '%d' -- "$path")" ] || nx_fail 'The data volume changed during validation.'
+    for system_device in / /overlay /rom; do
+        if [ -d "$system_device" ] && [ "$device" = "$(stat -c '%d' -- "$system_device")" ]; then
+            nx_fail 'Choose a volume separate from the running system filesystems.'
+        fi
+    done
+    nx_volume_device="$device"
+    nx_volume_source="$source"
+}
+
+nx_require_volume_uuid() {
+    local expected="$1" source info actual
+    [ -n "$expected" ] || return 0
+    case "$expected" in *[!A-Za-z0-9._-]*) nx_fail 'Set nx_backup.main.uuid to a valid filesystem UUID.' ;; esac
+    source="$(readlink -f -- "$nx_volume_source")" || nx_fail 'Cannot resolve the mounted block device.'
+    info="$(block info "$source")" || nx_fail 'Cannot read the filesystem UUID of the mounted block device.'
+    # fstools prints the UUID immediately after the device and before free-form labels.
+    actual="$(printf '%s\n' "$info" | NX_BACKUP_SOURCE="$source" awk '
+        NR == 1 {
+            if ($1 != ENVIRON["NX_BACKUP_SOURCE"] ":" || $2 !~ /^UUID="[A-Za-z0-9._-]+"$/) exit 1
+            print substr($2, 7, length($2) - 7)
+        }
+    ')" || nx_fail 'The mounted block device does not report a filesystem UUID.'
+    [ "$(printf '%s' "$actual" | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$expected" | tr '[:upper:]' '[:lower:]')" ] ||
+        nx_fail 'The mounted filesystem UUID does not match nx_backup.main.uuid.'
+}
+
+nx_read_id() {
+    local id
+    id="$(printf '%s\n' "$1" | jsonfilter -e '@.id')" || return 1
+    case "$id" in ''|*[!0-9a-f]*) return 1 ;; esac
+    [ "${#id}" -eq 32 ] || return 1
+    printf '%s\n' "$id"
+}

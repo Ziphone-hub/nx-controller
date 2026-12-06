@@ -1,0 +1,13 @@
+{
+	"admin/system/nx-controller": {
+		"title": "NX Controller",
+		"order": 90,
+		"action": {
+			"type": "view",
+			"path": "nx-controller/settings"
+		},
+		"depends": {
+			"acl": ["luci-app-nx-controller"]
+		}
+	}
+}

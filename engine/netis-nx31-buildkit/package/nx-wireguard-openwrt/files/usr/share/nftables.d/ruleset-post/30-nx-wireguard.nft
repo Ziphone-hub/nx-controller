@@ -1,0 +1,2 @@
+# Insert before firewall4's flow offload rule, which precedes chain-pre/forward.
+insert rule inet fw4 forward jump nxsvc_forward

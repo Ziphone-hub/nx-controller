@@ -1,0 +1,37 @@
+#!/bin/sh /etc/rc.common
+
+START=92
+STOP=08
+USE_PROCD=1
+
+start_service() {
+    /usr/libexec/nx-wireguard-openwrt start
+}
+
+stop_service() {
+    /usr/libexec/nx-wireguard-openwrt stop
+}
+
+reload_service() {
+    /usr/libexec/nx-wireguard-openwrt reload
+}
+
+status_service() {
+    /usr/libexec/nx-wireguard-openwrt status
+}
+
+service_running() {
+    status_service >/dev/null 2>&1
+}
+
+service_triggers() {
+    local network
+    network="$(uci -q get nx_wireguard.main.wan_network)"
+    network=${network:-wan}
+    procd_add_reload_trigger "nx_wireguard"
+    procd_add_reload_trigger "nx_controller"
+    case "$network" in
+        *[!A-Za-z0-9_]*) return 0 ;;
+    esac
+    procd_add_interface_trigger "interface.*" "$network" /etc/init.d/nx-wireguard reload
+}

@@ -1,0 +1,6 @@
+/etc/nx-wireguard/plan.json
+/etc/nx-wireguard/plan.json.job.json
+/etc/nx-wireguard/standby-endpoint
+/etc/nx-wireguard/primary-proof
+/etc/nx-wireguard/jobs-ca.pem
+/etc/nx-wireguard/server.key

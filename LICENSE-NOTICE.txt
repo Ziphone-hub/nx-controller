@@ -1,0 +1,1 @@
+The included Netis NX31 buildkit files are carried forward from the user's existing project. OpenWrt and third-party package licenses remain applicable. This GUI wrapper is a separate project component.

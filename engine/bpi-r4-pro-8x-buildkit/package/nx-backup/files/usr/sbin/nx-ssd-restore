@@ -1,0 +1,43 @@
+#!/bin/sh
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+umask 077
+. /usr/libexec/nx-backup-common
+
+usage() {
+    nx_fail 'Usage: nx-ssd-restore inspect ARCHIVE TARGET KEY | nx-ssd-restore restore ARCHIVE TARGET KEY CONFIRM_ID'
+}
+
+case "${1:-}" in
+    inspect) [ "$#" -eq 4 ] || usage ;;
+    restore) [ "$#" -eq 5 ] || usage ;;
+    *) usage ;;
+esac
+nx_require_root
+action="$1"
+target="$3"
+[ -f "$2" ] && [ ! -L "$2" ] && [ -f "$4" ] && [ ! -L "$4" ] ||
+    nx_fail 'Specify a regular archive file and a regular recovery key file.'
+archive="$(readlink -f -- "$2")" || nx_fail 'Cannot resolve the backup archive.'
+key="$(readlink -f -- "$4")" || nx_fail 'Cannot resolve the recovery key.'
+nx_backup_lock || nx_fail 'Another backup or recovery is active, or locking failed.'
+nx_enter_volume "$target"
+[ ! -e etc ] && [ ! -L etc ] || nx_fail 'The selected target already contains etc.'
+
+verified="$("$nx_controller" backup-verify -archive "$archive" -key-file "$key")" || exit 1
+id="$(nx_read_id "$verified")" || nx_fail 'Verification returned an invalid ID.'
+bytes="$(printf '%s\n' "$verified" | jsonfilter -e '@.restored_bytes')" ||
+    nx_fail 'Verification did not report the restore size.'
+available="$(df -Pk . | awk 'NR == 2 { print $4 }')" || nx_fail 'Cannot read available space on the selected target.'
+case "$bytes" in ''|*[!0-9]*) nx_fail 'Invalid restore size.' ;; esac
+case "$available" in ''|*[!0-9]*) nx_fail 'Invalid free space on the selected target.' ;; esac
+[ "$(( (bytes + 1023) / 1024 ))" -le "$available" ] ||
+    nx_fail 'The selected target has insufficient free space.'
+
+if [ "$action" = inspect ]; then
+    printf '%s\n' "$verified"
+else
+    [ "$5" = "$id" ] || nx_fail 'Repeat the archive ID from inspect to authorize this restore.'
+    "$nx_controller" restore -archive "$archive" -target . -key-file "$key" -confirm "$id"
+fi

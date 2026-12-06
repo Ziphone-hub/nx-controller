@@ -1,0 +1,29 @@
+#!/bin/sh
+
+init=/etc/init.d/dnsmasq
+[ -f "$init" ] && [ ! -L "$init" ] || exit 0
+temporary="$(mktemp "$init.nx31.XXXXXX")" || exit 1
+trap 'rm -f "$temporary"' EXIT
+
+awk '
+    BEGIN {
+        command = "rc_procd start_service \"$@\""
+        start = "reload_service() {\n\t" command "\n\t"
+        old = start "procd_send_signal dnsmasq \"$@\"\n}\n"
+        new = "reload_service() {\n\t" command " || return\n\t"
+        new = new "/bin/sh /usr/lib/openwrt-builder/dnsmasq-reload \"$@\"\n}\n"
+    }
+    { script = script $0 "\n" }
+    END {
+        if (index(script, new)) exit 3
+        location = index(script, old)
+        if (!location || index(substr(script, location + length(old)), old)) exit 2
+        printf "%s%s%s", substr(script, 1, location - 1), new, substr(script, location + length(old))
+    }
+' "$init" > "$temporary"
+case "$?" in
+    0) chmod 0755 "$temporary" && mv -f "$temporary" "$init" ;;
+    2) logger -t openwrt-builder 'dnsmasq reload hook differs from the supported OpenWrt script' ;;
+    3) exit 0 ;;
+    *) exit 1 ;;
+esac

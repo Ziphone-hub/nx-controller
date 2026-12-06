@@ -1,0 +1,41 @@
+#!/bin/sh
+
+filter=/usr/lib/openwrt-builder/sing-box-1.14.jq
+command -v sing-box >/dev/null && command -v jq >/dev/null || exit 0
+sing-box version 2>/dev/null | awk '
+    NR == 1 && $1 == "sing-box" && $2 == "version" {
+        split($3, version, /[.]/)
+        supported = (version[1] > 1 || (version[1] == 1 && version[2] >= 14))
+    }
+    END { exit !supported }
+' || exit 0
+
+migrate_config() {
+    local path="$1" temporary
+    case "$path" in /*) ;; *) return 0 ;; esac
+    [ -f "$path" ] || return 0
+    path="$(readlink -f "$path")" || return 1
+    temporary="$(mktemp "$path.nx31.XXXXXX")" || return 1
+    if ! cp -p "$path" "$temporary" ||
+        ! jq -es --argjson generated_by_podkop false -f "$filter" \
+            "$path" > "$temporary"; then
+        rm -f "$temporary"
+        logger -t openwrt-builder "Could not migrate sing-box configuration: $path"
+        return 1
+    fi
+    if jq -es 'length == 2 and .[0] == .[1]' "$path" "$temporary" >/dev/null; then
+        rm -f "$temporary"
+    elif ! mv -f "$temporary" "$path"; then
+        rm -f "$temporary"
+        return 1
+    fi
+}
+
+# 99-netis-nx31-firstboot has already restored any embedded backup.
+podkop_config="$(uci -q get podkop.settings.config_path || true)"
+service_config="$(uci -q get sing-box.main.conffile || true)"
+migrate_config "${podkop_config:-/etc/sing-box/config.json}" || exit 1
+if [ -n "$service_config" ] && [ "$service_config" != "$podkop_config" ]; then
+    migrate_config "$service_config" || exit 1
+fi
+exit 0

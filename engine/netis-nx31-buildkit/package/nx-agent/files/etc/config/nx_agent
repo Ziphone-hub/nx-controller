@@ -1,0 +1,4 @@
+config agent 'main'
+	option enabled '0'
+	option controller_url ''
+	option wan_device ''

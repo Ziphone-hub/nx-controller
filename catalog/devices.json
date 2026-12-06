@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "source": "OpenWrt and Banana Pi build profiles",
+  "devices": [
+    {
+      "vendor": "Netis",
+      "model": "NX31",
+      "target": "mediatek",
+      "subtarget": "filogic",
+      "profile": "netis_nx31",
+      "architecture": "aarch64_cortex-a53",
+      "status": "validated",
+      "engine": "netis-nx31"
+    },
+    {
+      "vendor": "Banana Pi",
+      "model": "BPI-R4 Pro 8X (8 ГБ DDR4)",
+      "target": "mediatek",
+      "subtarget": "filogic",
+      "profile": "bananapi_bpi-r4-pro-8x",
+      "architecture": "aarch64_cortex-a53",
+      "status": "vendor-source",
+      "engine": "bpi-r4-pro-8x",
+      "fixed_version": "25.12.6",
+      "supports_backup": false,
+      "install_hint": "Установочная SD-карта автоматически записывает SPI-NAND. После загрузки с NAND установщик записывает eMMC. Для обычной работы выберите eMMC."
+    }
+  ]
+}

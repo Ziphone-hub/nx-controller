@@ -1,0 +1,44 @@
+#!/bin/sh
+
+# The registered process can still be starting, or it can be the jail
+# supervisor. Send SIGHUP only to dnsmasq once its handler is installed.
+instance="${1:-}"
+case "$instance" in
+    *[!A-Za-z0-9_]*) exit 1 ;;
+esac
+query='@.dnsmasq.instances.*.pid'
+[ -z "$instance" ] || query="@.dnsmasq.instances['$instance'].pid"
+
+service="$(ubus call service list '{"name":"dnsmasq"}')" || exit 1
+managed="$(jsonfilter -s "$service" -e "$query")"
+[ -n "$managed" ] || exit 0
+managed="$(printf '%s\n' "$managed" | tr '\n' ' ')"
+
+result=0
+for pid in $(pidof dnsmasq); do
+    case "$pid" in
+        ''|*[!0-9]*) continue ;;
+    esac
+    [ "$pid" -gt 1 ] || continue
+    executable="$(readlink "/proc/$pid/exe" 2>/dev/null)" || continue
+    [ "${executable##*/}" = dnsmasq ] || continue
+
+    # SigCgt bit zero means the process has installed its SIGHUP handler.
+    parent="$(awk '
+        /^PPid:/ { parent = $2 }
+        /^SigCgt:/ { ready = $2 ~ /[13579bBdDfF]$/ }
+        END { if (ready && parent ~ /^[0-9]+$/) print parent; else exit 1 }
+    ' "/proc/$pid/status" 2>/dev/null)" || continue
+
+    case " $managed" in
+        *" $pid "*) ;;
+        *" $parent "*)
+            [ "$parent" -gt 1 ] || continue
+            executable="$(readlink "/proc/$parent/exe" 2>/dev/null)" || continue
+            [ "${executable##*/}" = ujail ] || continue
+            ;;
+        *) continue ;;
+    esac
+    kill -HUP "$pid" || result=1
+done
+exit "$result"

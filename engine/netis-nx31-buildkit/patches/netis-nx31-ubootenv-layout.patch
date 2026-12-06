@@ -1,0 +1,22 @@
+diff --git a/target/linux/mediatek/dts/mt7981b-netis-nx31.dts b/target/linux/mediatek/dts/mt7981b-netis-nx31.dts
+--- a/target/linux/mediatek/dts/mt7981b-netis-nx31.dts
++++ b/target/linux/mediatek/dts/mt7981b-netis-nx31.dts
+@@ -265,18 +265,6 @@
+ 	status = "okay";
+ };
+ 
+-&ubi_ubootenv {
+-	nvmem-layout {
+-		compatible = "u-boot,env-redundant-bool";
+-	};
+-};
+-
+-&ubi_ubootenv2 {
+-	nvmem-layout {
+-		compatible = "u-boot,env-redundant-bool";
+-	};
+-};
+-
+ &watchdog {
+ 	status = "okay";
+ };

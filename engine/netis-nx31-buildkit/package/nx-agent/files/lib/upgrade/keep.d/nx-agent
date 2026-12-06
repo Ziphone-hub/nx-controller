@@ -1,0 +1,4 @@
+/etc/nx-agent/wireguard.key
+/etc/nx-agent/registration.token
+/etc/nx-agent/registration.poll
+/etc/nx-agent/registration.state

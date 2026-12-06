@@ -1,0 +1,184 @@
+#!/bin/sh
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+umask 077
+
+tmp_dir=/tmp
+board_file=/tmp/sysinfo/board_name
+meminfo=/proc/meminfo
+sysupgrade=/sbin/sysupgrade
+stage_dir="$tmp_dir/nx-sysupgrade"
+incoming="$stage_dir/incoming"
+ready="$stage_dir/ready"
+applying="$stage_dir/applying"
+min_bytes=4096
+max_bytes=33554432
+reserve_kib=16384
+
+fail() {
+    printf 'nx-safe-sysupgrade: %s\n' "$*" >&2
+    exit 1
+}
+
+usage() {
+    fail 'Usage: stage SHA256 [keep|clean] | apply ID SHA256 keep confirm | apply ID SHA256 clean confirm-clean | discard ID'
+}
+
+hex_length() {
+    case "$1" in ''|*[!0-9a-f]*) return 1 ;; esac
+    [ "${#1}" -eq "$2" ]
+}
+
+valid_mode() {
+    [ "$1" = keep ] || [ "$1" = clean ]
+}
+
+exists() {
+    [ -e "$1" ] || [ -L "$1" ]
+}
+
+private_dir() {
+    [ -d "$1" ] && [ ! -L "$1" ] &&
+        [ "$(stat -c '%u %a %d' -- "$1")" = "0 700 $device" ]
+}
+
+private_file() {
+    [ -f "$1" ] && [ ! -L "$1" ] &&
+        [ "$(stat -c '%u %a %h %d' -- "$1")" = "0 600 1 $device" ]
+}
+
+take_lock() {
+    [ "$(id -u)" = 0 ] || fail 'Run as root.'
+    [ "$(cat "$board_file")" = 'netis,nx31' ] || fail 'Only the Netis NX31 board is supported.'
+    [ "$(stat -f -c '%T' -- "$tmp_dir")" = tmpfs ] || fail 'Firmware staging requires a tmpfs.'
+    device="$(stat -c '%d' -- "$tmp_dir")" || fail 'Cannot identify the firmware tmpfs.'
+    if ! exists "$stage_dir"; then
+        mkdir -m 700 -- "$stage_dir" 2>/dev/null || [ -d "$stage_dir" ] || fail 'Cannot create the staging directory.'
+    fi
+    private_dir "$stage_dir" || fail 'Unsafe firmware staging directory.'
+    lock="$stage_dir/lock"
+    if exists "$lock"; then
+        private_file "$lock" || fail 'Unsafe firmware staging lock.'
+    fi
+    exec 9>>"$lock" || fail 'Cannot open the firmware staging lock.'
+    flock -n -x 9 || fail 'Another firmware operation is in progress.'
+}
+
+available_bytes() {
+    local mem free
+    mem="$(awk '$1 == "MemAvailable:" {print $2; exit}' "$meminfo")"
+    free="$(df -k "$stage_dir" | awk 'NR > 1 {print $4; exit}')"
+    case "$mem" in ''|*[!0-9]*) fail 'Cannot measure available RAM.' ;; esac
+    case "$free" in ''|*[!0-9]*) fail 'Cannot measure free space on the firmware tmpfs.' ;; esac
+    [ "$mem" -ge "$free" ] || free="$mem"
+    [ "$free" -ge "$reserve_kib" ] || fail 'Insufficient RAM or tmpfs space for firmware validation.'
+    printf '%s\n' "$(((free - reserve_kib) * 1024))"
+}
+
+verify_image() {
+    local file="$1" expected="$2" hash magic
+    private_file "$file" || fail 'The firmware image is not a private regular file.'
+    image_size="$(stat -c '%s' -- "$file")" || fail 'Cannot read the firmware image size.'
+    [ "$image_size" -ge "$min_bytes" ] && [ "$image_size" -le "$max_bytes" ] ||
+        fail 'The firmware image size is outside the permitted range.'
+    magic="$(hexdump -n 4 -v -e '1/1 "%02x"' <"$file")" || fail 'Cannot read the firmware image header.'
+    [ "$magic" = d00dfeed ] || fail 'The firmware image is not a FIT .itb file.'
+    hash="$(sha256sum <"$file")" || fail 'Cannot calculate the firmware SHA-256.'
+    [ "${hash%% *}" = "$expected" ] || fail 'Firmware SHA-256 does not match.'
+    "$sysupgrade" -T "$file" </dev/null >&2 || fail 'OpenWrt rejected the firmware image.'
+}
+
+remove_stage() {
+    private_dir "$1" && rm -f -- "$1/image.itb" "$1/record" && rmdir -- "$1"
+}
+
+read_record() {
+    private_dir "$ready" && private_file "$ready/record" || fail 'Unsafe staged firmware record.'
+    extra=
+    { IFS=' ' read -r stored_id stored_sha stored_mode stored_size &&
+        ! IFS= read -r extra && [ -z "$extra" ]; } <"$ready/record" || fail 'Invalid staged firmware record.'
+    hex_length "$stored_id" 32 && hex_length "$stored_sha" 64 && valid_mode "$stored_mode" ||
+        fail 'Invalid staged firmware record.'
+    case "$stored_size" in ''|*[!0-9]*) fail 'Invalid staged firmware size.' ;; esac
+}
+
+stage_image() {
+    local expected="$1" mode="$2" limit image_id
+    ! exists "$applying" || fail 'A firmware upgrade has already been accepted.'
+    ! exists "$ready" || fail 'A firmware image is already staged.'
+    if exists "$incoming"; then
+        remove_stage "$incoming" || fail 'Cannot remove an interrupted upload.'
+    fi
+    limit="$(available_bytes)" || exit 1
+    [ "$limit" -le "$max_bytes" ] || limit="$max_bytes"
+    [ "$limit" -ge "$min_bytes" ] || fail 'Insufficient space for a firmware upload.'
+    mkdir -m 700 -- "$incoming" || fail 'Cannot create the firmware upload directory.'
+    trap 'if exists "$incoming"; then remove_stage "$incoming"; fi' EXIT
+    trap 'exit 1' HUP INT TERM
+    head -c "$((limit + 1))" >"$incoming/image.itb" || fail 'Firmware upload was interrupted.'
+    [ "$(stat -c '%s' -- "$incoming/image.itb")" -le "$limit" ] || fail 'The upload exceeds the firmware size or memory limit.'
+    available_bytes >/dev/null || exit 1
+    verify_image "$incoming/image.itb" "$expected"
+    image_id="$(hexdump -n 16 -v -e '1/1 "%02x"' /dev/urandom)" || fail 'Cannot read random data.'
+    hex_length "$image_id" 32 || fail 'Cannot create a firmware confirmation ID.'
+    printf '%s %s %s %s\n' "$image_id" "$expected" "$mode" "$image_size" >"$incoming/record" ||
+        fail 'Cannot write the staged firmware record.'
+    mv -- "$incoming" "$ready" || fail 'Cannot publish the staged firmware.'
+    printf '{"id":"%s","sha256":"%s","mode":"%s","size":%s}\n' "$image_id" "$expected" "$mode" "$image_size"
+}
+
+apply_image() {
+    local image_id="$1" expected="$2" mode="$3"
+    ! exists "$applying" || fail 'A firmware upgrade has already been accepted.'
+    exists "$ready" || fail 'No firmware image is staged.'
+    read_record
+    [ "$stored_id" = "$image_id" ] && [ "$stored_sha" = "$expected" ] && [ "$stored_mode" = "$mode" ] ||
+        fail 'Confirmation does not match the staged firmware.'
+    available_bytes >/dev/null || exit 1
+    verify_image "$ready/image.itb" "$expected"
+    [ "$image_size" = "$stored_size" ] || fail 'The staged firmware size changed.'
+    # Native sysupgrade may return before the reboot. Keep the image and the
+    # consumed admission in tmpfs so that a second request cannot interfere.
+    mv -- "$ready" "$applying" || fail 'Cannot reserve the firmware upgrade.'
+    if ! printf '{"id":"%s","sha256":"%s","mode":"%s","size":%s,"status":"accepted"}\n' \
+        "$image_id" "$expected" "$mode" "$image_size"; then
+        mv -- "$applying" "$ready" || fail 'Cannot release the firmware upgrade reservation.'
+        fail 'Cannot send the firmware upgrade receipt.'
+    fi
+    if [ "$mode" = clean ]; then
+        set -- -n "$applying/image.itb"
+    else
+        set -- "$applying/image.itb"
+    fi
+    exec "$sysupgrade" "$@" </dev/null >&2
+}
+
+discard_image() {
+    exists "$ready" || return 0
+    read_record
+    [ "$stored_id" = "$1" ] || fail 'Discard ID does not match the staged firmware.'
+    remove_stage "$ready" || fail 'Cannot discard the staged firmware.'
+}
+
+case "${1:-}" in
+    stage)
+        [ "$#" -eq 2 ] || [ "$#" -eq 3 ] || usage
+        hex_length "$2" 64 && valid_mode "${3:-keep}" || usage
+        take_lock
+        stage_image "$2" "${3:-keep}"
+        ;;
+    apply)
+        [ "$#" -eq 5 ] || usage
+        hex_length "$2" 32 && hex_length "$3" 64 || usage
+        case "$4:$5" in keep:confirm|clean:confirm-clean) ;; *) usage ;; esac
+        take_lock
+        apply_image "$2" "$3" "$4"
+        ;;
+    discard)
+        [ "$#" -eq 2 ] && hex_length "$2" 32 || usage
+        take_lock
+        discard_image "$2"
+        ;;
+    *) usage ;;
+esac

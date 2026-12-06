@@ -1,0 +1,39 @@
+#!/bin/sh
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+umask 077
+
+[ "$#" -eq 1 ] && [ "$(id -u)" -eq 0 ] || exit 1
+case "$1" in install|remove) ;; *) exit 2 ;; esac
+
+crontabs=/etc/crontabs
+root_tab=$crontabs/root
+job='* * * * * /usr/libexec/nx-wireguard-openwrt retry >/dev/null 2>&1'
+
+[ -d "$crontabs" ] && [ ! -L "$crontabs" ] && [ ! -L "$root_tab" ] || exit 1
+exec 9<"$crontabs" || exit 1
+attempt=0
+until flock -n -x 9; do
+    attempt=$((attempt + 1))
+    [ "$attempt" -lt 5 ] || exit 1
+    sleep 1
+done
+
+workspace="$(mktemp -d /tmp/nx-wireguard-cron.XXXXXX)" || exit 1
+trap 'rm -f -- "$workspace/current" "$workspace/updated"; rmdir -- "$workspace"' EXIT
+trap 'exit 1' HUP INT TERM
+if [ -e "$root_tab" ]; then
+    [ -f "$root_tab" ] || exit 1
+    crontab -c "$crontabs" -l >"$workspace/current" || exit 1
+else
+    [ "$1" = install ] || exit 0
+    : >"$workspace/current"
+fi
+
+awk -v command="$1" -v job="$job" '
+    $0 != job { print }
+    END { if (command == "install") print job }
+' "$workspace/current" >"$workspace/updated" || exit 1
+cmp -s "$workspace/current" "$workspace/updated" ||
+    crontab -c "$crontabs" "$workspace/updated"

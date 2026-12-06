@@ -1,0 +1,13 @@
+chain nxsvc_input {}
+chain nxsvc_forward {}
+chain nxsvc_output {}
+
+include "/var/run/nx-wireguard/firewall.d/*-v2.nft"
+
+chain nxsvc_input {
+	iifname "nxsvc" drop
+}
+chain nxsvc_forward {
+	iifname "nxsvc" drop
+	oifname "nxsvc" drop
+}

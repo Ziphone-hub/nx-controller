@@ -1,0 +1,34 @@
+config controller 'main'
+	option database '/etc/nx-controller/nx.db'
+	option mode 'full'
+	# Enable only with a server plan generated with -registry-management.
+	option sync_wireguard_management '0'
+
+config service 'registration'
+	option enabled '0'
+	option listen '127.0.0.1:8443'
+	option tls_cert ''
+	option tls_key ''
+
+config service 'jobs'
+	option enabled '0'
+	option listen '10.250.0.1:8444'
+	option tls_cert ''
+	option tls_key ''
+
+config service 'admin'
+	# Replace each scalar with repeated list entries to serve LAN and admin WireGuard.
+	# See /usr/share/nx-controller/admin-wireguard.uci.example.
+	option enabled '0'
+	option listen '127.0.0.1:9443'
+	option allow_from '127.0.0.0/8'
+	option tls_cert ''
+	option tls_key ''
+	# Use verified Netis SSH host fingerprints from a local root-owned JSON file.
+	# option ssh_host_keys '/etc/nx-controller/netis-ssh-host-keys.json'
+	# Set both LuCI proxy options. The panel certificate must cover
+	# panel.<zone> and *.luci.<zone>. The router CA is separate from the panel certificate.
+	# option luci_zone 'nx.example.test'
+	# option luci_router_ca '/etc/nx-controller/netis-luci-ca.pem'
+	# Probe the visible devices through service WireGuard when the panel requests it.
+	# option probe_wireguard '0'

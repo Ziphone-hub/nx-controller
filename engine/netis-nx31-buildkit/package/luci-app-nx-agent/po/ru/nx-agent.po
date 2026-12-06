@@ -1,0 +1,159 @@
+msgid ""
+msgstr ""
+"Language: ru\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
+
+msgid "NX-Agent"
+msgstr "NX-Agent"
+
+msgid "No key"
+msgstr "Ключ отсутствует"
+
+msgid "Key available"
+msgstr "Ключ создан"
+
+msgid "Invalid key"
+msgstr "Некорректный ключ"
+
+msgid "Unavailable"
+msgstr "Недоступно"
+
+msgid "Disabled"
+msgstr "Выключен"
+
+msgid "Local identity"
+msgstr "Локальная идентификация"
+
+msgid "Controller registration"
+msgstr "Регистрация на контроллере"
+
+msgid "Public key"
+msgstr "Публичный ключ"
+
+msgid "Copy public key"
+msgstr "Скопировать публичный ключ"
+
+msgid "Could not read the public key."
+msgstr "Не удалось прочитать публичный ключ."
+
+msgid "Refresh"
+msgstr "Обновить"
+
+msgid "Create local key"
+msgstr "Создать локальный ключ"
+
+msgid "Reading NX-Agent status…"
+msgstr "Проверка состояния NX-Agent…"
+
+msgid "Could not read the NX-Agent status."
+msgstr "Не удалось получить состояние NX-Agent."
+
+msgid "Create local key?"
+msgstr "Создать локальный ключ?"
+
+msgid "This creates a WireGuard key on this router. Any existing key is kept."
+msgstr "Роутер создаст ключ WireGuard. Если ключ уже существует, он будет сохранён."
+
+msgid "Cancel"
+msgstr "Отмена"
+
+msgid "Creating local key…"
+msgstr "Создание локального ключа…"
+
+msgid "Local key is available."
+msgstr "Локальный ключ доступен."
+
+msgid "The router accepted the request. Refresh to check the local key."
+msgstr "Роутер принял запрос. Обновите страницу для проверки ключа."
+
+msgid "Another key creation request is in progress."
+msgstr "Уже выполняется другой запрос на создание ключа."
+
+msgid "Could not create the local key."
+msgstr "Не удалось создать локальный ключ."
+
+msgid "Public key copied."
+msgstr "Публичный ключ скопирован."
+
+msgid "Copy the selected public key manually."
+msgstr "Скопируйте выделенный публичный ключ вручную."
+
+msgid "Setup required"
+msgstr "Требуется настройка"
+
+msgid "Ready to register"
+msgstr "Готово к регистрации"
+
+msgid "Queued"
+msgstr "В очереди"
+
+msgid "Awaiting approval"
+msgstr "Ожидает подтверждения"
+
+msgid "Registered"
+msgstr "Зарегистрировано"
+
+msgid "Controller unavailable"
+msgstr "Контроллер недоступен"
+
+msgid "Controller rejected registration"
+msgstr "Контроллер отклонил регистрацию"
+
+msgid "Registration failed"
+msgstr "Не удалось зарегистрировать устройство"
+
+msgid "Enable registration"
+msgstr "Включить регистрацию"
+
+msgid "Controller address"
+msgstr "Адрес контроллера"
+
+msgid "Registration token"
+msgstr "Токен регистрации"
+
+msgid "Configured"
+msgstr "Настроен"
+
+msgid "Registration status"
+msgstr "Статус регистрации"
+
+msgid "Assigned VPN address"
+msgstr "Выданный VPN-адрес"
+
+msgid "Save settings"
+msgstr "Сохранить настройки"
+
+msgid "Request registration"
+msgstr "Запросить регистрацию"
+
+msgid "Enter an HTTPS controller address with an optional port."
+msgstr "Укажите HTTPS-адрес контроллера. Порт можно указать при необходимости."
+
+msgid "Saving registration settings…"
+msgstr "Сохранение настроек регистрации…"
+
+msgid "Registration settings saved."
+msgstr "Настройки регистрации сохранены."
+
+msgid "NX-Agent is busy. Try again shortly."
+msgstr "NX-Agent занят. Повторите попытку чуть позже."
+
+msgid "Could not save registration settings."
+msgstr "Не удалось сохранить настройки регистрации."
+
+msgid "Queue registration?"
+msgstr "Поставить регистрацию в очередь?"
+
+msgid "NX-Agent will contact the configured controller during its next scheduled run."
+msgstr "NX-Agent свяжется с указанным контроллером при следующем запуске по расписанию."
+
+msgid "Queuing registration…"
+msgstr "Постановка регистрации в очередь…"
+
+msgid "Registration queued."
+msgstr "Регистрация поставлена в очередь."
+
+msgid "Could not queue registration."
+msgstr "Не удалось поставить регистрацию в очередь."
