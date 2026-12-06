@@ -5,7 +5,14 @@
 /nx-controller/output/
 /engine/*/output/
 /engine/*/work/
+/engine/*/backup/
+/.venv/
+/build/
+/dist/
 __pycache__/
+.pytest_cache/
+.ruff_cache/
+*.pyc
 .env
 .env.local
 *.pem
@@ -31,6 +38,7 @@ id_rsa
 *.apk
 *.ipk
 *.img
+*.img.*
 *.itb
 *.bin
 *.ubi
@@ -40,4 +48,9 @@ id_rsa
 *.tgz
 *.gz
 *.xz
+*.zst
+*.7z
+*.exe
+*.dll
+*.msi
 *.log

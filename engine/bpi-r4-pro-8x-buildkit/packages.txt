@@ -1,0 +1,15 @@
+# OpenWrt and required BPI support, with these optional package selectors.
+# Add package names to install them, or prefix a name with "-" to exclude it.
+luci-ssl
+luci-i18n-base-ru
+podkop
+luci-app-podkop
+luci-i18n-podkop-ru
+podkop-engine-full
+kmod-amneziawg
+amneziawg-tools
+luci-proto-amneziawg
+luci-i18n-amneziawg-ru
+mwan3
+luci-app-mwan3
+luci-i18n-mwan3-ru

@@ -2,6 +2,13 @@
 
 Контроллер и агент управления Netis NX31 и BPI-R4 Pro 8X через служебную сеть WireGuard.
 
+## Сборщик прошивок
+
+Windows-сборщик поддерживает Netis NX31 и BPI-R4 Pro 8X. Рецепты OpenWrt
+находятся в `engine/`. В [руководстве сборщика](README-RU.md) описаны подготовка
+WSL, запуск из исходников и упаковка Windows EXE. Для BPI см. [руководство
+по установке и обновлению](engine/bpi-r4-pro-8x-buildkit/INSTALLATION.md).
+
 ## Документация
 
 - [Настройка контроллера и агента](nx-controller/README.md)

@@ -1,0 +1,31 @@
+# Package-name normalization for OpenWrt 25.12.6
+# These are package-name changes, not package removals.
+jansson4 -> jansson
+libatomic1 -> libatomic
+libgcc1 -> libgcc
+libblobmsg-json20260213 -> libblobmsg-json
+libiwinfo20230701 -> libiwinfo
+libjson-c5 -> libjson-c
+libjson-script20260213 -> libjson-script
+libcurl4 -> libcurl
+libgmp10 -> libgmp
+libmnl0 -> libmnl
+libnetfilter-conntrack3 -> libnetfilter-conntrack
+libnettle8 -> libnettle
+libnfnetlink0 -> libnfnetlink
+libnftnl11 -> libnftnl
+libnl-tiny1 -> libnl-tiny
+libopenssl3 -> libopenssl
+libubox20260213 -> libubox
+libubus20251202 -> libubus
+libuci20250120 -> libuci
+libuclient20201210 -> libuclient
+libucode20230711 -> libucode
+libustream-mbedtls20201210 -> libustream-mbedtls
+libuv1 -> libuv
+liblucihttp0 -> liblucihttp
+libmbedtls21 -> libmbedtls
+
+base-files, libc and kernel are selected automatically by ImageBuilder with its exact build versions.
+libpthread and librt are retained as package names from the target package feed.
+All kmod packages are resolved against the exact 25.12.6 kernel build by ImageBuilder make manifest.

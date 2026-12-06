@@ -1,0 +1,237 @@
+#!/bin/sh
+set -eu
+
+BACKUP_ARCHIVE="/etc/openwrt-builder/backup-OpenWrt.tar.gz"
+
+# Preinit has already restored a kept sysupgrade archive. OpenWrt leaves
+# it in place until the done service runs after all UCI defaults.
+if [ -s /sysupgrade.tgz ] || [ -s /tmp/sysupgrade.tar ]; then
+    rm -f "$BACKUP_ARCHIVE"
+    exit 0
+fi
+
+# Restore a selected backup before applying the IPv4-only profile.
+RESTORE_USER_BACKUP=0
+if [ -s "$BACKUP_ARCHIVE" ]; then
+    echo "Restoring user OpenWrt backup; profile defaults will be skipped"
+    tar -xzf "$BACKUP_ARCHIVE" -C /
+    rm -f "$BACKUP_ARCHIVE"
+    rmdir /etc/openwrt-builder 2>/dev/null || true
+    RESTORE_USER_BACKUP=1
+fi
+
+if [ "$RESTORE_USER_BACKUP" -eq 0 ]; then
+cat > /etc/config/network <<'EOF_NETWORK'
+config interface 'loopback'
+	option device 'lo'
+	option proto 'static'
+	option ipaddr '127.0.0.1'
+	option netmask '255.0.0.0'
+
+config globals 'globals'
+	option packet_steering '1'
+	option steering_flows '128'
+
+config device 'br_lan'
+	option name 'br-lan'
+	option type 'bridge'
+	list ports 'lan1'
+	list ports 'lan2'
+	list ports 'lan3'
+
+config interface 'lan'
+	option device 'br-lan'
+	option proto 'static'
+	list ipaddr '192.168.11.1/24'
+
+config interface 'wan'
+	option device 'eth1'
+	option proto 'dhcp'
+EOF_NETWORK
+
+uci -q set 'network.wan.sendclientid=auto'
+uci -q set 'network.wan.metric=10'
+uci -q set 'network.wan.multipath=off'
+
+cat > /etc/config/dhcp <<'EOF_DHCP'
+config dnsmasq
+	option domainneeded '1'
+	option boguspriv '1'
+	option filterwin2k '0'
+	option localise_queries '1'
+	option rebind_protection '1'
+	option rebind_localhost '1'
+	option local '/lan/'
+	option domain 'lan'
+	option expandhosts '1'
+	option nonegcache '0'
+	option cachesize '1000'
+	option authoritative '1'
+	option readethers '1'
+	option leasefile '/tmp/dhcp.leases'
+	option resolvfile '/tmp/resolv.conf.d/resolv.conf.auto'
+	option nonwildcard '1'
+	option localservice '1'
+	option ednspacket_max '1232'
+	option filter_aaaa '0'
+	option filter_a '0'
+
+config dhcp 'lan'
+	option interface 'lan'
+	option start '100'
+	option limit '150'
+	option leasetime '12h'
+	option dhcpv4 'server'
+	option ignore '0'
+
+config dhcp 'wan'
+	option interface 'wan'
+	option ignore '1'
+
+config odhcpd 'odhcpd'
+	option maindhcp '0'
+	option leasefile '/tmp/hosts/odhcpd'
+	option leasetrigger '/usr/sbin/odhcpd-update'
+	option loglevel '4'
+	option piofolder '/tmp/odhcpd-piofolder'
+EOF_DHCP
+
+cat > /etc/config/wireless <<'EOF_WIRELESS'
+config wifi-device 'radio0'
+	option type 'mac80211'
+	option path 'platform/soc/18000000.wifi'
+	option band '2g'
+	option channel '1'
+	option htmode 'HE20'
+	option country 'PA'
+	option cell_density '0'
+	option disabled '1'
+
+config wifi-iface 'default_radio0'
+	option device 'radio0'
+	option network 'lan'
+	option mode 'ap'
+	option ssid 'Netis'
+	option encryption 'psk2'
+	option ieee80211r '1'
+	option ft_over_ds '0'
+	option ft_psk_generate_local '0'
+	option pmk_r1_push '1'
+	option ieee80211k '1'
+	option bss_transition '1'
+
+config wifi-device 'radio1'
+	option type 'mac80211'
+	option path 'platform/soc/18000000.wifi+1'
+	option band '5g'
+	option channel '36'
+	option htmode 'HE80'
+	option country 'PA'
+	option cell_density '0'
+	option disabled '1'
+
+config wifi-iface 'default_radio1'
+	option device 'radio1'
+	option network 'lan'
+	option mode 'ap'
+	option ssid 'Netis'
+	option encryption 'psk2'
+	option ieee80211r '1'
+	option ft_over_ds '0'
+	option ft_psk_generate_local '0'
+	option pmk_r1_push '1'
+	option ieee80211k '1'
+	option bss_transition '1'
+EOF_WIRELESS
+
+if uci -q get 'firewall.@defaults[0]' >/dev/null; then
+    uci -q set 'firewall.@defaults[0].flow_offloading=0'
+    uci -q set 'firewall.@defaults[0].flow_offloading_hw=0'
+    uci commit firewall
+fi
+
+uci -q set 'system.@system[0].zonename=Europe/Moscow'
+uci -q set 'system.@system[0].timezone=MSK-3'
+uci commit system
+
+if uci -q get 'luci.main' >/dev/null; then
+    uci -q set 'luci.main.lang=ru'
+    uci commit luci
+fi
+
+if [ -x /etc/init.d/podkop ]; then
+	/etc/init.d/podkop enable
+fi
+
+uci add system led
+uci set system.@led[-1].sysfs='blue:wan'
+uci set system.@led[-1].trigger='netdev'
+uci set system.@led[-1].dev='eth1'
+uci add_list system.@led[-1].mode='link'
+
+uci add system led
+uci set system.@led[-1].sysfs='blue:status'
+uci set system.@led[-1].trigger='netdev'
+uci set system.@led[-1].dev='eth1'
+uci add_list system.@led[-1].mode='link'
+
+uci add system led
+uci set system.@led[-1].sysfs='blue:wlan-2ghz'
+uci set system.@led[-1].trigger='netdev'
+uci set system.@led[-1].dev='phy0-ap0'
+uci add_list system.@led[-1].mode='link'
+
+uci add system led
+uci set system.@led[-1].sysfs='blue:wlan-5ghz'
+uci set system.@led[-1].trigger='netdev'
+uci set system.@led[-1].dev='phy1-ap0'
+uci add_list system.@led[-1].mode='link'
+
+uci commit system
+
+fi
+
+# Force the profile on every configured device, including restored bridges.
+network_config="$(uci -q show network)"
+device_sections="$(printf '%s\n' "$network_config" | sed -n 's/^\(network\.[^=]*\)=device$/\1/p')"
+configured_devices=' '
+for device in $device_sections; do
+    uci set "$device.ipv6=0"
+    configured_devices="$configured_devices$(uci -q get "$device.name" || true) "
+done
+for name in lo eth0 eth1 lan1 lan2 lan3; do
+    case "$configured_devices" in *" $name "*) continue ;; esac
+    device="$(uci add network device)"
+    uci set "network.$device.name=$name"
+    uci set "network.$device.ipv6=0"
+done
+
+interface_sections="$(printf '%s\n' "$network_config" | sed -n 's/^\(network\.[^=]*\)=\(interface\|alias\)$/\1/p')"
+for interface in $interface_sections; do
+    uci set "$interface.ipv6=0"
+    uci set "$interface.delegate=0"
+    for option in ip6addr ip6gw ip6prefix ip6assign ip6hint ip6class ip6ifaceid; do
+        uci -q delete "$interface.$option" || true
+    done
+    case "$(uci -q get "$interface.proto" || true)" in
+        dhcpv6|6in4|6rd|6to4|dslite|map|464xlat|lw4o6)
+            uci set "$interface.disabled=1"
+            ;;
+    esac
+done
+for globals in $(printf '%s\n' "$network_config" | sed -n 's/^\(network\.[^=]*\)=globals$/\1/p'); do
+    uci -q delete "$globals.ula_prefix" || true
+done
+uci commit network
+
+if [ -f /etc/config/dhcp ]; then
+    dhcp_config="$(uci -q show dhcp)"
+    for section in $(printf '%s\n' "$dhcp_config" | sed -n 's/^\(dhcp\.[^=]*\)=dhcp$/\1/p'); do
+        uci set "$section.dhcpv6=disabled"
+        uci set "$section.ra=disabled"
+        uci set "$section.ndp=disabled"
+    done
+    uci commit dhcp
+fi
+
+exit 0

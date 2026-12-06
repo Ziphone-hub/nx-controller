@@ -1,0 +1,27 @@
+--- a/drivers/mmc/mmc.c
++++ b/drivers/mmc/mmc.c
+@@ -13,6 +13,7 @@
+ #include <log.h>
+ #include <dm/device-internal.h>
+ #include <errno.h>
++#include <limits.h>
+ #include <mmc.h>
+ #include <part.h>
+ #include <time.h>
+@@ -312,9 +313,15 @@
+ int mmc_poll_for_busy(struct mmc *mmc, int timeout_ms)
+ {
+ 	unsigned int status;
++	int timeout_us;
+ 	int err;
+ 
+-	err = mmc_wait_dat0(mmc, 1, timeout_ms * 1000);
++	/* Large erases can exceed the signed microsecond limit of DAT0 polling. */
++	if (timeout_ms > INT_MAX / 1000)
++		timeout_us = INT_MAX;
++	else
++		timeout_us = timeout_ms * 1000;
++	err = mmc_wait_dat0(mmc, 1, timeout_us);
+ 	if (err != -ENOSYS)
+ 		return err;
+ 
