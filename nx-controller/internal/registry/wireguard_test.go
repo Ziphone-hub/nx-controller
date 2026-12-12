@@ -2,6 +2,7 @@ package registry
 
 import (
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 )
@@ -20,7 +21,7 @@ func TestWireGuardPeersReflectActiveRegistrations(t *testing.T) {
 	requirePeers := func(want ...WireGuardPeer) {
 		t.Helper()
 		peers, err := store.WireGuardPeers(ctx)
-		if err != nil || !slices.Equal(peers, want) {
+		if err != nil || !slices.EqualFunc(peers, want, func(a, b WireGuardPeer) bool { return reflect.DeepEqual(a, b) }) {
 			t.Fatalf("WireGuard peers = %+v, error %v; want %+v", peers, err, want)
 		}
 	}

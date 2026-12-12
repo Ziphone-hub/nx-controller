@@ -1,0 +1,7 @@
+# Install as /etc/nftables.d/42-nx-phone-luci.nft after enabling registry management.
+# The NX service chains still check the device registry and SNAT the flow.
+chain nx_phone_luci_guard {
+	type filter hook forward priority -20; policy accept;
+	iifname "nx_admin" oifname "nxsvc" ip saddr 10.251.0.2 ip daddr 10.250.0.0/20 tcp dport 443 counter accept comment "NX iPhone LuCI HTTPS"
+	iifname "nx_admin" oifname "nxsvc" counter drop comment "NX iPhone service access boundary"
+}

@@ -8,12 +8,14 @@ fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMMON="$ROOT/common"
 VERSION=25.12.6
-BPI_LAN_IP=192.168.11.1
+BPI_LAN_IP=192.168.5.1
 BPI_SLOT_MIB=3584
 PACKAGE_FILE="$ROOT/packages.txt"
 BPI_WORK="$HOME/OpenWrt-Builder-source/bpi-r4-pro-8x"
 NX_CONTROLLER_SOURCE="${NX_CONTROLLER_SOURCE:-0}"
 [[ "$NX_CONTROLLER_SOURCE" = 0 || "$NX_CONTROLLER_SOURCE" = 1 ]] || fail 'Invalid NX Controller source profile.'
+[ -z "${NX_PAIRING_PROFILE:-}" ] || [ "$NX_CONTROLLER_SOURCE" = 1 ] ||
+    fail 'The BPI pairing profile requires an NX Controller source build.'
 if [ "$NX_CONTROLLER_SOURCE" = 1 ]; then
     [[ "${NX_CONTROLLER_OPENWRT_VERSION:-$VERSION}" = "$VERSION" ]] ||
         fail "The BPI board source lock supports only OpenWrt $VERSION."
@@ -44,7 +46,7 @@ if [ "$NX_CONTROLLER_SOURCE" = 1 ]; then
     requested_selectors="$(python3 "$COMMON/check-package-list.py" --selectors "$PACKAGE_FILE")"
     PACKAGE_FILE="$OUT/packages-nx-controller.txt"
     printf '%s\n' "$requested_selectors" > "$PACKAGE_FILE"
-    for package in kmod-wireguard wireguard-tools nx-wireguard-openwrt nx-controller nx-backup luci-app-nx-controller; do
+    for package in kmod-wireguard wireguard-tools luci-proto-wireguard nx-wireguard-openwrt nx-controller nx-backup luci-app-nx-controller; do
         if grep -Fxq -- "-$package" "$PACKAGE_FILE"; then
             fail "NX Controller requires $package, but the package selection excludes it."
         fi
@@ -58,18 +60,36 @@ flock -n 8 || fail 'The BPI source checkout is in use.'
 source "$ROOT/prepare-board.sh"
 prepare_bpi_tree "$BPI_WORK"
 source "$ROOT/stage-uboot-mmc-timeout.sh"
+source "$ROOT/stage-uboot-bpi-led-off.sh"
+source "$ROOT/stage-pairing-profile.sh"
 cleanup_bpi_build() {
     local result=0
+    if [ -n "${staged_cron_patch:-}" ]; then
+        if cmp -s -- "$COMMON/800-crond-job-start-debug.patch" "$staged_cron_patch"; then
+            rm -f -- "$staged_cron_patch" || result=1
+        else
+            result=1
+        fi
+    fi
+    cleanup_bpi_pairing_profile || result=1
     cleanup_bpi_mmc_timeout_patch || result=1
+    cleanup_bpi_uboot_led_off_patch || result=1
     python3 "$ROOT/prepare-device-defaults.py" "$SOURCE_DIR" "$BPI_VENDOR_DIR" --cleanup || result=1
     return "$result"
 }
 trap 'cleanup_bpi_build || exit 1' EXIT
 stage_bpi_mmc_timeout_patch "$SOURCE_DIR"
+stage_bpi_uboot_led_off_patch "$SOURCE_DIR"
+stage_bpi_pairing_profile "$SOURCE_DIR" "${SOURCE_DIR%/*}" "$COMMON/validate-enrollment-profile.py" "${NX_PAIRING_PROFILE:-}"
 source "$ROOT/configure-addons.sh"
 if [ "$NX_CONTROLLER_SOURCE" = 1 ]; then
     grep -Fxq 'CONFIG_SIGNED_PACKAGES=y' "$SOURCE_DIR/.config" ||
         fail 'NX Controller requires a signed local BPI source package index.'
+    cron_patch="$SOURCE_DIR/package/utils/busybox/patches/800-crond-job-start-debug.patch"
+    [ ! -L "$cron_patch" ] && { [ ! -e "$cron_patch" ] || cmp -s -- "$COMMON/800-crond-job-start-debug.patch" "$cron_patch"; } ||
+        fail 'An unrelated BusyBox patch already exists at the requested path.'
+    install -m 0644 "$COMMON/800-crond-job-start-debug.patch" "$cron_patch"
+    staged_cron_patch="$cron_patch"
     cp -- "$BPI_VENDOR_DIR/RELEASE-INPUTS.lock.json" "$OUT/board-source-lock.json"
 fi
 python3 "$ROOT/prepare-device-defaults.py" "$SOURCE_DIR" "$BPI_VENDOR_DIR"
@@ -87,6 +107,7 @@ rm -f -- "$BIN_DIR"/*"$BPI_PROFILE"*
 printf '\nCompiling BPI-R4 Pro 8X (8 GB DDR4) from OpenWrt %s sources...\n' "$VERSION"
 BPIR_BUILD_DIR="$BPI_VENDOR_DIR" BPIR_WORK_DIR="$SOURCE_DIR" BPIR_OPENWRT_DIR="$SOURCE_DIR" \
     bash "$BPI_VENDOR_DIR/scripts/build-full.sh" --board "$BPI_VENDOR_BOARD" --jobs "$JOBS"
+verify_bpi_uboot_led_off "$SOURCE_DIR"
 if [ -s "$OUT/cronet-source.json" ]; then
     [ -s "$OUT/cronet-link.json" ] || fail 'The firmware build did not confirm the source-built Cronet link.'
 fi
@@ -98,13 +119,84 @@ MANIFEST="${MANIFESTS[0]}"
 ROOTFS=("$SOURCE_DIR"/build_dir/target-*/root.orig-mediatek)
 [ "${#ROOTFS[@]}" -eq 1 ] && [ -d "${ROOTFS[0]}" ] || fail 'Expected one BPI rootfs package database.'
 ASSEMBLED="${ROOTFS[0]%/*}/root-mediatek"
+if [ "$NX_CONTROLLER_SOURCE" = 1 ]; then
+    grep -aFq 'could not start cron job for' "$ASSEMBLED/bin/busybox" ||
+        fail 'The BPI image is missing the NX cron logging fix.'
+fi
+PAIRING_PROFILE_SHA="$(verify_bpi_pairing_profile "$ASSEMBLED")"
+if grep -Eq '^CONFIG_PACKAGE_dnsmasq(-full|-dhcpv6)?=y$' "$SOURCE_DIR/.config"; then
+    cmp -- "$SOURCE_DIR/files/etc/init.d/dnsmasq" "$ASSEMBLED/etc/init.d/dnsmasq" &&
+        cmp -- "$COMMON/dnsmasq-reload" "$ASSEMBLED/usr/lib/openwrt-builder/dnsmasq-reload" ||
+        fail 'The assembled dnsmasq service is missing its instance-specific reload handler.'
+fi
+for block_config in etc/config/fstab etc/uci-defaults/10-fstab; do
+    cmp -- "$SOURCE_DIR/files/$block_config" "$ASSEMBLED/$block_config" ||
+        fail "The assembled firmware lacks its early-boot block mount configuration: $block_config."
+done
 grep -Fxq "pi_ip=\"$BPI_LAN_IP\"" "$ASSEMBLED/lib/preinit/00_preinit.conf" &&
     grep -Fxq "json_add_string ipaddr \"$BPI_LAN_IP\"" "$ASSEMBLED/etc/board.d/99-lan-ip" ||
     fail 'The assembled firmware is missing the requested LAN address.'
-for default_script in 99-bpirouter-defaults 11-bpirouter-mwan3-canonical; do
+for default_script in 99-bpirouter-defaults 11-bpirouter-mwan3-canonical 85-nx-lan-service-route 86-nx-bpi-wan-mac; do
     cmp -- "$SOURCE_DIR/files/etc/uci-defaults/$default_script" "$ASSEMBLED/etc/uci-defaults/$default_script" ||
         fail 'The assembled firmware has an unexpected first-boot configuration script.'
 done
+for ipv4_script in etc/init.d/sysctl usr/libexec/nx-bpi-ipv4-only \
+    etc/hotplug.d/net/99-nx-bpi-ipv4-only etc/hotplug.d/iface/99-nx-bpi-ipv4-only; do
+    [ -x "$ASSEMBLED/$ipv4_script" ] && cmp -- "$SOURCE_DIR/files/$ipv4_script" "$ASSEMBLED/$ipv4_script" ||
+        fail "The assembled firmware is missing the BPI IPv4-only policy: $ipv4_script."
+done
+[ -L "$ASSEMBLED/etc/rc.d/S11sysctl" ] &&
+    cmp -- "$SOURCE_DIR/files/etc/sysctl.d/99-nx-bpi-ipv4-only.conf" "$ASSEMBLED/etc/sysctl.d/99-nx-bpi-ipv4-only.conf" ||
+    fail 'The assembled firmware is missing the BPI IPv4-only boot defaults.'
+cmp -s "$ROOT/defaults/12-nx-bpi-emmc-gpt" "$ASSEMBLED/etc/uci-defaults/12-nx-bpi-emmc-gpt" ||
+    fail 'The BPI firmware is missing the verified eMMC GPT fix.'
+for led_script in etc/init.d/led usr/libexec/nx-bpi-led-off; do
+    [ -x "$ASSEMBLED/$led_script" ] && cmp -- "$SOURCE_DIR/files/$led_script" "$ASSEMBLED/$led_script" ||
+        fail 'The assembled firmware is missing the BPI LED shutdown policy.'
+done
+LED_DTB="${ROOTFS[0]%/*}/linux-mediatek_filogic/image-mt7988a-bananapi-bpi-r4-pro-8x.dtb"
+[ -s "$LED_DTB" ] || fail 'The assembled BPI device tree is missing.'
+vproc_path="$(fdtget -t s "$LED_DTB" /__symbols__ rt5190_buck3)" ||
+    fail 'The BPI device tree is missing the RT5190A VPROC regulator.'
+vproc_handle="$(fdtget -t x "$LED_DTB" "$vproc_path" phandle)"
+for domain in cci cpu0 cpu1 cpu2 cpu3; do
+    node="$(fdtget -t s "$LED_DTB" /__symbols__ "$domain")"
+    [ "$(fdtget -t x "$LED_DTB" "$node" proc-supply)" = "$vproc_handle" ] ||
+        fail "The BPI device tree is missing the VPROC supply for $domain."
+done
+for phy in gsw_phy0 gsw_phy1 gsw_phy2 gsw_phy3; do
+    node="$(fdtget -t s "$LED_DTB" /__symbols__ "$phy")" || fail "BPI device tree lacks $phy."
+    [ "$(fdtget -t s "$LED_DTB" "$node" pinctrl-names)" = gbe-led ] ||
+        fail "BPI device tree lacks the LED pinctrl state for $phy."
+    pins="$(fdtget -t x "$LED_DTB" "$node" pinctrl-0)" || fail "Missing LED pins for $phy."
+    if [ "$phy" = gsw_phy0 ]; then
+        [ -n "$pins" ] || fail 'The ETH5 jack LED pin is missing.'
+    else
+        [ -z "$pins" ] || fail "Unexpected LED pin assignment for $phy."
+    fi
+done
+for led in led_act led_err combo_lan_green combo_lan_yellow combo_wan_green combo_wan_yellow; do
+    node="$(fdtget -t s "$LED_DTB" /__symbols__ "$led")" || fail "BPI device tree lacks LED node $led."
+    if fdtget "$LED_DTB" "$node" linux,default-trigger >/dev/null 2>&1; then
+        fail "BPI device tree would activate LED $led before userspace."
+    fi
+done
+for led in led-act led-err; do
+    [ "$(fdtget -t s "$LED_DTB" "/gpio-leds/$led" default-state)" = off ] ||
+        fail "BPI device tree does not default $led to off."
+done
+for phy in switchphy0 switchphy1 switchphy2 switchphy3; do
+    node="$(fdtget -t s "$LED_DTB" /__symbols__ "$phy")" || fail "BPI device tree lacks $phy."
+    [ "$(fdtget -l "$LED_DTB" "$node/leds")" = $'led@0\nled@1' ] ||
+        fail "BPI device tree lacks the two RJ45 LED outputs for $phy."
+    for output in 0 1; do
+        [ "$(fdtget -t u "$LED_DTB" "$node/leds/led@$output" reg)" = "$output" ] ||
+            fail "BPI device tree has an incorrect LED output index for $phy."
+    done
+done
+if fdtget "$LED_DTB" /aliases led-failsafe >/dev/null 2>&1; then
+    fail 'BPI device tree still associates the ERR LED with failsafe.'
+fi
 DISTFEEDS="${ROOTFS[0]}/etc/apk/repositories.d/distfeeds.list"
 OFFICIAL_BASE="https://downloads.openwrt.org/releases/$VERSION"
 EXPECTED_FEEDS=("$OFFICIAL_BASE/targets/mediatek/filogic/packages/packages.adb")
@@ -152,12 +244,34 @@ if len(modules) != 1 or modules[0].get("name") != "kmod-amneziawg" or expected n
     raise SystemExit("ERROR: AmneziaWG does not match the locally built BPI kernel ABI.")' "$kernel_version"
 fi
 if [ "$NX_CONTROLLER_SOURCE" = 1 ]; then
-    for package in kmod-wireguard wireguard-tools nx-wireguard-openwrt nx-controller nx-backup luci-app-nx-controller; do
+    for package in kmod-wireguard wireguard-tools luci-proto-wireguard nx-wireguard-openwrt nx-controller nx-backup luci-app-nx-controller; do
         grep -q "^$package - " "$MANIFEST" ||
             fail "The BPI firmware manifest is missing $package."
     done
     [ -x "$ASSEMBLED/usr/sbin/nx-controller" ] && [ -x "$ASSEMBLED/etc/init.d/nx-controller" ] ||
         fail 'The BPI firmware is missing the NX Controller executable or init service.'
+    [ -s "$ASSEMBLED/www/luci-static/resources/protocol/wireguard.js" ] &&
+        [ -s "$ASSEMBLED/usr/share/rpcd/acl.d/luci-wireguard.json" ] ||
+        fail 'The BPI firmware cannot display its WireGuard interfaces in LuCI.'
+    for path in usr/sbin/nx-ssd-recover etc/init.d/nx-ssd-recover; do
+        [ -x "$ASSEMBLED/$path" ] && cmp -s -- "$ROOT/package/nx-backup/files/$path" "$ASSEMBLED/$path" ||
+            fail "The BPI firmware does not contain the source-built SSD recovery file: $path."
+    done
+    cmp -s -- "$ROOT/package/nx-controller/files/lib/upgrade/keep.d/nx-controller" \
+        "$ASSEMBLED/lib/upgrade/keep.d/nx-controller" || fail 'The firmware is missing the NX Controller sysupgrade retention list.'
+    for path in /etc/nx-wireguard/plan.json /etc/nx-wireguard/server.key; do
+        grep -Fxq "$path" "$ASSEMBLED/lib/upgrade/keep.d/nx-wireguard-openwrt" ||
+            fail "The BPI sysupgrade retention list is missing $path."
+    done
+    for service in 91nx-ssd-recover 92nx-wireguard 95nx-controller; do
+        [ -L "$ASSEMBLED/etc/rc.d/S$service" ] && [ -x "$ASSEMBLED/etc/rc.d/S$service" ] ||
+            fail "The BPI firmware is missing the NX boot service: $service."
+    done
+    for path in nx-controller/nx.db nx-controller/backup.key nx-controller/ca.key nx-controller/tls.key \
+        nx-controller/enrollment.key nx-controller/registration.token nx-wireguard/server.key; do
+        [ ! -e "$ASSEMBLED/etc/$path" ] && [ ! -L "$ASSEMBLED/etc/$path" ] ||
+            fail 'The BPI firmware must not include device-specific controller state.'
+    done
     "${PKG_DB[@]}" query --format json --fields name,depends --installed --match name kmod-wireguard |
         python3 -c 'import json, sys; modules = json.load(sys.stdin); expected = "kernel=" + sys.argv[1]
 if len(modules) != 1 or modules[0].get("name") != "kmod-wireguard" or expected not in modules[0].get("depends", []):
@@ -177,6 +291,10 @@ printf '%s\n' "$SELECTION" > "$OUT/packages-selected.txt"
     printf 'AmneziaWG source: %s\n' "${AWG_COMMIT:-}"
     if [ "$NX_CONTROLLER_SOURCE" = 1 ]; then
         printf 'Source profile: nx-controller\n'
+        printf 'NX SSD recovery: validates and restores archived service settings when defaults remain\n'
+    fi
+    if [ -n "$PAIRING_PROFILE_SHA" ]; then
+        printf 'NX pairing profile SHA-256: %s\n' "$PAIRING_PROFILE_SHA"
     fi
     if [ -s "$OUT/cronet-source.json" ]; then
         printf 'NaiveProxy Cronet source: cronet-source.json\nNaiveProxy Cronet link: cronet-link.json\n'

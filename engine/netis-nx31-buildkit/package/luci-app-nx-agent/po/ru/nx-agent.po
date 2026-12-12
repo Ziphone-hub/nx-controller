@@ -157,3 +157,15 @@ msgstr "Регистрация поставлена в очередь."
 
 msgid "Could not queue registration."
 msgstr "Не удалось поставить регистрацию в очередь."
+
+msgid "Registration mode"
+msgstr "Режим регистрации"
+
+msgid "Automatic request"
+msgstr "Автоматическая заявка"
+
+msgid "Awaiting approval in the BPI panel"
+msgstr "Ожидает разрешения в панели BPI"
+
+msgid "Preparing automatic registration"
+msgstr "Подготовка автоматической заявки"

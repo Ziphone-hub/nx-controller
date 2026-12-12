@@ -86,7 +86,9 @@ func (a *registrationAPI) call(ctx context.Context, method, path, token string, 
 		return errors.New("could not create registration request")
 	}
 	request.Header.Set("Accept", "application/json")
-	request.Header.Set("Authorization", "Bearer "+token)
+	if token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
@@ -109,7 +111,7 @@ func (a *registrationAPI) call(ctx context.Context, method, path, token string, 
 	}
 	if response.StatusCode != http.StatusOK && response.StatusCode != http.StatusAccepted {
 		failure := &responseError{status: response.StatusCode}
-		if path == regprotocol.StatusPath && response.StatusCode == http.StatusNotFound {
+		if (path == regprotocol.StatusPath || path == regprotocol.DiscoveryStatusPath) && response.StatusCode == http.StatusNotFound {
 			mediaType, _, mediaErr := mime.ParseMediaType(response.Header.Get("Content-Type"))
 			if mediaErr == nil && mediaType == "application/json" {
 				var message regprotocol.Failure
@@ -137,15 +139,16 @@ func (a *registrationAPI) call(ctx context.Context, method, path, token string, 
 
 var requestID = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
-func validateResult(result regprotocol.Result) error {
+func validateResult(result regprotocol.Result, expectedCode string) error {
 	switch result.Status {
 	case "registered":
 		address, err := netip.ParseAddr(result.Address)
-		if err == nil && address.Is4() && result.RequestID == "" && result.ExpiresAt == nil {
+		if err == nil && address.Is4() && result.RequestID == "" && result.ExpiresAt == nil && result.DiscoveryCode == "" {
 			return nil
 		}
 	case "pending":
-		if result.Address == "" && requestID.MatchString(result.RequestID) && result.ExpiresAt != nil && !result.ExpiresAt.IsZero() {
+		if result.Address == "" && requestID.MatchString(result.RequestID) && result.ExpiresAt != nil && !result.ExpiresAt.IsZero() &&
+			result.DiscoveryCode == expectedCode {
 			return nil
 		}
 	}

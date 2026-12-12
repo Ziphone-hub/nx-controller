@@ -1,0 +1,58 @@
+#!/bin/sh
+# The SD installer supplies a short primary GPT. Complete it only on our
+# known eMMC layout. Never repartition the live disk or touch either FIT slot.
+set -eu
+export LC_ALL=C
+disk=/dev/mmcblk0
+sys=/sys/class/block/mmcblk0
+[ "$(cat /tmp/sysinfo/board_name)" = bananapi,bpi-r4-pro-8x ] || exit 0
+[ -b "$disk" ] && [ "$(cat "$sys/device/type")" = MMC ] || exit 0
+[ "$(cat "$sys/queue/logical_block_size")" = 512 ] || exit 0
+[ "$(cat "$sys/size")" = 15269888 ] || exit 0
+dmesg | grep -Eq 'block mmcblk0p[45]: mapped .* as /dev/fit0' || exit 0
+
+digest() {
+    dd if="$1" bs=512 skip="$2" count="$3" 2>/dev/null | sha256sum | cut -d' ' -f1
+}
+refuse() {
+    logger -t nx-emmc-gpt -p user.err "$1"
+    exit 1
+}
+case "${1:-}" in ''|--check) ;; *) exit 2 ;; esac
+# SHA-256 values refer only to partition metadata of the 3584 MiB slot layout.
+table=d1ec25be284a361a0bee4d1855511a2c8fee6145be99a1bec257e6aa504b5ee4
+backup=284e4e4df335f843b5d71b57feb62dcf7c9a9bb485210e74fe6f85107e2cd7b2
+primary=adbcdb19f4e512852f1c35e23be0888178f68fb82685503dbf587830b1189d5f
+tail_lba=15269855
+[ "$(digest "$disk" 2 32)" = "$table" ] || exit 0
+old_mbr=ccc1a5b8cccb6489ec3765165d499120b242f3d68155e8274adab312ad2e0a52
+new_mbr=aa9c47f7bbf330ff8fd42cf6070fe94b49b648d8380939055e2c8638526b96bd
+old_header=ea7ae91b198ccd7c28e7e2b2448e99b82f7b49df3ce9a34d092b87fda332d0f9
+new_header=71527472e4e829972a4a3e19f78d25e7d27a7ee107a18ba160036caa7f10baae
+mbr=$(digest "$disk" 0 1)
+header=$(digest "$disk" 1 1)
+case "$mbr" in "$old_mbr"|"$new_mbr") ;; *) refuse 'Unrecognized protective MBR';; esac
+case "$header" in "$old_header"|"$new_header") ;; *) refuse 'Unrecognized primary GPT header';; esac
+trailing=$(digest "$disk" "$tail_lba" 33)
+[ "$trailing/$mbr/$header" != "$backup/$new_mbr/$new_header" ] || exit 0
+case "$trailing" in
+    "$backup"|f57511198cd295e9187ab5e6153bd837c4ee91d0217ea593d6b767ca37fa74c2|77db66d368d7b91a3361f38fe2d1a1902daeef3cdf03ff132807c0ff2bd99d09|24cd656fe62c022f84180e84108c7f8f3e110e98c122f8b1ff16fd3175aeede5) ;;
+    *) refuse 'Unrecognized data at end of eMMC, manual review required' ;;
+esac
+stage=$(mktemp /tmp/nx-emmc-gpt.XXXXXX)
+trap 'rm -f "$stage"' EXIT
+dd if=/dev/zero of="$stage" bs=512 count=0 seek=15269888
+dd if="$disk" of="$stage" bs=512 count=34 conv=notrunc
+printf 'w\n' | fdisk --wipe never --wipe-partitions never "$stage" >/dev/null 2>&1
+[ "$(digest "$stage" 0 34)" = "$primary" ] && [ "$(digest "$stage" "$tail_lba" 33)" = "$backup" ] ||
+    refuse 'Staged GPT does not match the verified layout'
+[ "${1:-}" != --check ] || { echo 'GPT repair staged and verified'; exit 0; }
+# Write and flush the verified secondary copy before updating the primary.
+# Partition entries 2..33 and all data partitions remain byte-for-byte intact.
+if [ "$trailing" != "$backup" ]; then
+    dd if="$stage" of="$disk" bs=512 skip="$tail_lba" seek="$tail_lba" count=33 conv=notrunc,fsync || refuse 'Secondary GPT write failed'
+    [ "$(digest "$disk" "$tail_lba" 33)" = "$backup" ] || refuse 'Secondary GPT readback failed'
+fi
+dd if="$stage" of="$disk" bs=512 count=2 conv=notrunc,fsync || refuse 'Primary GPT write failed'
+[ "$(digest "$disk" 0 34)" = "$primary" ] || refuse 'Primary GPT readback failed'
+logger -t nx-emmc-gpt -p user.notice 'Verified primary and secondary GPT on eMMC'

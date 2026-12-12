@@ -19,8 +19,10 @@ rsync -a --delete --exclude=/work/ --exclude=/output/ \
     --exclude=/build-source.log "$SRC/" "$DEST/"
 mkdir -p "$DEST/common"
 cp -- "$SRC/../netis-nx31-buildkit/"{resolve-build-releases.py,prepare-source-packages.py,check-package-list.py} "$DEST/common/"
+cp -- "$SRC/../netis-nx31-buildkit/overlay/usr/lib/openwrt-builder/dnsmasq-reload" "$DEST/common/"
 if [ "${NX_CONTROLLER_SOURCE:-0}" = 1 ]; then
-    cp -- "$SRC/../netis-nx31-buildkit/"{prepare-cronet-source.py,stage-nx-agent-source.sh} "$DEST/common/"
+    cp -- "$SRC/../netis-nx31-buildkit/"{prepare-cronet-source.py,stage-nx-agent-source.sh,validate-enrollment-profile.py} "$DEST/common/"
+    cp -- "$SRC/../netis-nx31-buildkit/patches/800-crond-job-start-debug.patch" "$DEST/common/"
     rsync -a --delete "$SRC/../netis-nx31-buildkit/package/nx-wireguard-openwrt/" "$DEST/common/nx-wireguard-openwrt/"
     export NX_AGENT_SOURCE_DIR="$SRC/../../nx-controller"
 fi

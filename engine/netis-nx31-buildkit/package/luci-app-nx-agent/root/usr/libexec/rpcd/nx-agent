@@ -3,7 +3,7 @@
 . /usr/share/libubox/jshn.sh
 
 public_status() {
-    local state enabled identity registration registration_error token_configured controller_url address
+    local state enabled identity registration registration_error token_configured discovery controller_url address
 
     state="$(/usr/sbin/nx-agent status 2>/dev/null)"
     json_load "$state"
@@ -12,10 +12,10 @@ public_status() {
         return
     fi
 
-    json_get_vars enabled identity registration registration_error token_configured address
+    json_get_vars enabled identity registration registration_error token_configured discovery address
     case "$identity" in ready|missing|invalid) ;; *) identity=unavailable ;; esac
     case "$registration" in
-        disabled|unconfigured|idle|queued|pending|registered|error) ;;
+        disabled|unconfigured|idle|queued|discovering|pending|registered|error) ;;
         *) registration=unavailable ;;
     esac
     case "$registration_error" in
@@ -23,6 +23,7 @@ public_status() {
         *) registration_error= ;;
     esac
     json_is_a token_configured boolean || token_configured=0
+    json_is_a discovery boolean || discovery=0
 
     controller_url="$(uci -q get nx_agent.main.controller_url)"
     # A hand-edited value may contain credentials or other data LuCI should never display.
@@ -38,6 +39,7 @@ public_status() {
     json_add_string registration_error "$registration_error"
     json_add_string controller_url "$controller_url"
     json_add_boolean token_configured "${token_configured:-0}"
+    json_add_boolean discovery "${discovery:-0}"
     if [ "$registration" = registered ] && [ -n "$address" ]; then
         json_add_string address "$address"
     fi

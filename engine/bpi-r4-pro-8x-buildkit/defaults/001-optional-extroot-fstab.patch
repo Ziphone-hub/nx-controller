@@ -1,0 +1,21 @@
+--- a/block.c
++++ b/block.c
+@@ -444,12 +444,16 @@ static int config_load(char *cfg)
+ 	vlist_init(&mounts, avl_strcmp, mounts_update);
+ 
+ 	if (cfg) {
++		struct stat st;
++
+ 		snprintf(path, sizeof(path), "%s/upper/etc/config/fstab", cfg);
+-		pkg = config_try_load(ctx, path);
++		if (lstat(path, &st) == 0 || errno != ENOENT)
++			pkg = config_try_load(ctx, path);
+ 
+ 		if (!pkg) {
+ 			snprintf(path, sizeof(path), "%s/etc/config/fstab", cfg);
+-			pkg = config_try_load(ctx, path);
++			if (lstat(path, &st) == 0 || errno != ENOENT)
++				pkg = config_try_load(ctx, path);
+ 		}
+ 	}
+ 

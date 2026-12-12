@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Select a published OpenWrt 25.12.x release for the NX31 ImageBuilder."""
 from __future__ import annotations
-import re, sys, urllib.request
+import re, runpy, sys, urllib.request
 from pathlib import Path
 ROOT=Path(__file__).resolve().parent
 CONF=ROOT/'versions.conf'
@@ -12,11 +12,21 @@ def get(url: str) -> str:
 def current() -> str:
     m=re.search(r"^OPENWRT_VERSION=['\"]?([^'\"\n]+)", CONF.read_text())
     return m.group(1) if m else '25.12.6'
-def main() -> int:
-    print('Получаю список официальных выпусков OpenWrt 25.12.x...')
+def published_versions() -> list[str]:
     html=get(INDEX)
     versions=sorted(set(re.findall(r'href=["\'](25\.12\.\d+)/?["\']',html)), key=lambda x:tuple(map(int,x.split('.'))), reverse=True)
     if not versions: raise RuntimeError('Не удалось получить список версий 25.12.x с downloads.openwrt.org')
+    return versions
+def main() -> int:
+    if sys.argv[1:] == ['--latest']:
+        print(published_versions()[0])
+        return 0
+    if sys.argv[1:] == ['--latest-compatible']:
+        resolver = runpy.run_path(str(ROOT / 'resolve-build-releases.py'))
+        print(resolver['compatible_openwrt'](published_versions(), resolver['read_selectors'](ROOT / 'packages.txt')))
+        return 0
+    print('Получаю список официальных выпусков OpenWrt 25.12.x...')
+    versions=published_versions()
     print('\nДоступные версии (только ветка 25.12, APK):')
     for i,v in enumerate(versions,1): print(f'{i:2}) {v}'+('  [текущая]' if v==current() else ''))
     print(' 0) Отмена')

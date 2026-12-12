@@ -10,7 +10,8 @@
       "profile": "netis_nx31",
       "architecture": "aarch64_cortex-a53",
       "status": "validated",
-      "engine": "netis-nx31"
+      "engine": "netis-nx31",
+      "install_hint": "Для установки со сбросом и восстановлением используйте reset-and-restore.sh из результата. Он сохранит пароль Wi-Fi, доступ к LuCI и идентификацию NX до записи образа."
     },
     {
       "vendor": "Banana Pi",
@@ -23,7 +24,7 @@
       "engine": "bpi-r4-pro-8x",
       "fixed_version": "25.12.6",
       "supports_backup": false,
-      "install_hint": "Установочная SD-карта автоматически записывает SPI-NAND. После загрузки с NAND установщик записывает eMMC. Для обычной работы выберите eMMC."
+      "install_hint": "Для установки со сбросом и восстановлением используйте sysupgrade.itb вместе с reset-and-restore.sh. Сценарий сохраняет адреса, ключи и базу NX. Образ SD переустанавливает внутреннюю память."
     }
   ]
 }

@@ -5,6 +5,7 @@ import hashlib, re, sys, urllib.request
 from pathlib import Path
 ROOT=Path(__file__).resolve().parent
 CONF=ROOT/'awg-feed.conf'
+KEY=ROOT/'overlay/etc/apk/keys/awg-openwrt-feed.pem'
 VERSION_CONF=ROOT/'versions.conf'
 def get(url: str) -> bytes:
     req=urllib.request.Request(url,headers={'User-Agent':'netis-nx31-buildkit/1.0'})
@@ -16,15 +17,14 @@ def readconf():
         if m: vals[m.group(1)]=m.group(2)
     return vals
 def main():
-    cfg=readconf(); oldroot=cfg['AWG_FEED_ROOT'].rstrip('/'); oldsha=cfg['AWG_KEY_SHA256']
+    cfg=readconf(); oldroot=cfg['AWG_FEED_ROOT'].rstrip('/'); oldkey=cfg['AWG_KEY_URL']; oldsha=cfg['AWG_KEY_SHA256']
     print(f"Текущий AWG feed: {oldroot}")
     newroot=input('Новый корневой URL feed (Enter — оставить текущий): ').strip().rstrip('/') or oldroot
     if not newroot.startswith('https://') or any(c in newroot for c in "'\"\n\r "):
         raise RuntimeError('Разрешён только корректный HTTPS URL без пробелов и кавычек')
     default_key=(newroot+'/keys/awg-openwrt-feed.pem')
     newkey=input(f'URL ключа подписи [Enter — {default_key}]: ').strip() or default_key
-    if not newkey.startswith('https://') or any(c in newkey for c in "'\"\n\r "):
-        raise RuntimeError('Разрешён только корректный HTTPS URL ключа без пробелов и кавычек')
+    if not newkey.startswith('https://'): raise RuntimeError('Ключ подписи должен загружаться по HTTPS')
     v=re.search(r"^OPENWRT_VERSION=['\"]?([^'\"\n]+)",VERSION_CONF.read_text(),re.M).group(1)
     feed=f'{newroot}/{v}/mediatek/filogic/packages.adb'
     print(f'\nПроверяю feed для OpenWrt {v}: {feed}')
@@ -39,6 +39,7 @@ def main():
         print(f'Старый: {oldsha}\nНовый:  {digest}')
         if input('Доверять новому ключу и заменить закреплённый ключ? Введите YES: ').strip()!='YES':
             raise RuntimeError('Изменение ключа отменено; текущая конфигурация сохранена')
+    KEY.parent.mkdir(parents=True,exist_ok=True); KEY.write_bytes(key)
     content=("# Источник подписанного APK feed AmneziaWG.\n"
              f"AWG_FEED_ROOT='{newroot}'\nAWG_KEY_URL='{newkey}'\nAWG_KEY_SHA256='{digest}'\n")
     tmp=CONF.with_suffix('.conf.tmp'); tmp.write_text(content); tmp.replace(CONF)

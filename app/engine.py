@@ -3,8 +3,10 @@ from datetime import datetime
 from pathlib import Path
 import ctypes
 import base64
+import http.client
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -30,10 +32,13 @@ def _file_sha256(path):
 
 
 class BuildEngine(WSLSetupMixin):
-    def __init__(self, app_root: Path, log_callback, progress_callback):
+    def __init__(self, app_root: Path, log_callback, progress_callback, *, wifi_psk=None):
+        if wifi_psk is not None and not re.fullmatch(r"[0-9a-f]{64}", wifi_psk):
+            raise ValueError("Некорректный ключ Wi-Fi Netis.")
         self.root = app_root
         self.log = log_callback
         self.progress = progress_callback
+        self.wifi_psk = wifi_psk
         self.result_directory = None
 
     @staticmethod
@@ -672,11 +677,14 @@ class BuildEngine(WSLSetupMixin):
     def build_from_source_bpi_r4_pro_8x(self):
         return self._run_build("bpi-r4-pro-8x", "source", 36 * 3600)
 
-    def build_nx_controller(self, device_id, *, full_cpu=False):
-        return self._run_build(device_id, "nx-source", 36 * 3600, full_cpu=full_cpu)
+    def build_nx_controller(self, device_id, *, full_cpu=False, discovery_profile=None):
+        mode = "nx-discovery-source" if device_id == "netis-nx31" and discovery_profile is not None else "nx-source"
+        return self._run_build(device_id, mode, 36 * 3600, full_cpu=full_cpu, discovery_profile=discovery_profile)
 
     @staticmethod
-    def _write_nx_source_lock(directory, device_id, version, newest_version):
+    def _write_nx_source_lock(directory, device_id, version, newest_version, *, discovery=False, pairing_sha256=None):
+        discovery_line = "Embedded NX discovery profile: controller public parameters"
+        required_packages = {"kmod-wireguard", "wireguard-tools", "nx-wireguard-openwrt"}
         if device_id == "netis-nx31":
             report_path = "Reports/source-build-info.txt"
             manifest_path = "Reports/openwrt-mediatek-filogic-netis_nx31.manifest"
@@ -685,6 +693,11 @@ class BuildEngine(WSLSetupMixin):
             version_line = f"OpenWrt tag: v{version}"
             evidence_paths = ("Reports/build-config.txt", "Reports/packages-source-resolved.manifest")
             cronet_directory = "Reports/"
+            required_packages.update(("nx-agent", "luci-app-nx-agent", "luci-ssl"))
+            extra_report_lines = {
+                "Root filesystem packages: local signed source-built APK repository only",
+                "Embedded settings archive: none",
+            }
         else:
             report_path = "build-info.txt"
             manifest_path = "packages-installed-selectors.manifest"
@@ -693,11 +706,19 @@ class BuildEngine(WSLSetupMixin):
             version_line = f"OpenWrt {version} source build"
             evidence_paths = ("build-config.txt", "board-source-lock.json", "package-origin.tsv")
             cronet_directory = ""
+            required_packages.update(("nx-controller", "luci-app-nx-controller", "nx-backup", "luci-proto-wireguard"))
+            extra_report_lines = set()
 
         report_bytes = (directory / report_path).read_bytes()
         report_lines = set(report_bytes.decode("utf-8").splitlines())
-        if not {"Source profile: nx-controller", target_line, version_line} <= report_lines:
-            raise ValueError("Отчёт не подтверждает профиль NX Controller, модель платы и версию OpenWrt.")
+        if not {"Source profile: nx-controller", target_line, version_line, *extra_report_lines} <= report_lines:
+            raise ValueError("Отчёт не подтверждает параметры полной исходной сборки NX Controller.")
+        if ((discovery_line in report_lines) != discovery
+                or "Embedded NX enrollment profile: per-device" in report_lines):
+            raise ValueError("Отчёт не подтверждает выбранный режим обнаружения устройств.")
+        expected_pairing = [f"NX pairing profile SHA-256: {pairing_sha256}"] if pairing_sha256 else []
+        if [line for line in report_lines if line.startswith("NX pairing profile SHA-256:")] != expected_pairing:
+            raise ValueError("Профиль BPI в прошивке не совпадает с профилем сборщика.")
         manifest_bytes = (directory / manifest_path).read_bytes()
         packages = {}
         for line in manifest_bytes.decode("utf-8").splitlines():
@@ -705,9 +726,16 @@ class BuildEngine(WSLSetupMixin):
             if not name or not separator or not package_version or name in packages:
                 raise ValueError(f"Некорректная запись манифеста пакетов: {line!r}")
             packages[name] = package_version
-        missing = {"kmod-wireguard", "wireguard-tools"} - packages.keys()
+        missing = required_packages - packages.keys()
         if missing:
             raise ValueError("В образе отсутствуют пакеты: " + ", ".join(sorted(missing)))
+        if device_id == "bpi-r4-pro-8x":
+            header, *rows = (directory / "package-origin.tsv").read_text(encoding="utf-8").splitlines()
+            if header != "package\tversion\torigin":
+                raise ValueError("Неизвестный формат отчёта происхождения пакетов BPI.")
+            origins = set(rows)
+            if any(f"{name}\t{packages[name]}\tlocal-source-build-index" not in origins for name in required_packages):
+                raise ValueError("Отчёт не подтверждает сборку обязательных пакетов BPI из исходников.")
         if "podkop-engine-full" in packages:
             cronet_source = cronet_directory + "cronet-source.json"
             cronet_link = cronet_directory + "cronet-link.json"
@@ -736,6 +764,10 @@ class BuildEngine(WSLSetupMixin):
             },
             "installed_packages": packages,
         }
+        if discovery:
+            lock["public_discovery_profile"] = True
+        if pairing_sha256:
+            lock["pairing_profile_sha256"] = pairing_sha256
         with (directory / "nx-source-lock.json").open("x", encoding="utf-8", newline="\n") as stream:
             json.dump(lock, stream, indent=2, sort_keys=True)
             stream.write("\n")
@@ -754,15 +786,21 @@ class BuildEngine(WSLSetupMixin):
         except OSError:
             return None
         for directory in candidates:
-            match = re.fullmatch(r"openwrt-(25\.12\.\d+)(-with-backup)?_.+", directory.name)
-            if re.search(r"_nx-source_[0-9a-f]{12}$", directory.name):
+            match = re.fullmatch(
+                r"openwrt-(25\.12\.\d+)((?:-with-backup|-nx-discovery)?(?:-private-wifi)?)_.+",
+                directory.name,
+            )
+            if not match:
+                continue
+            flavor = match[2] or ""
+            if re.search(r"_nx-(?:discovery-)?source_[0-9a-f]{12}$", directory.name):
                 if not (directory / "nx-source-lock.json").is_file():
                     continue
-            if match and self._verified_result(directory, match[1], match[2] or "", device_id):
+            if self._verified_result(directory, match[1], flavor, device_id):
                 return directory
         return None
 
-    def _run_build(self, device_id, mode, timeout, *, full_cpu=False):
+    def _run_build(self, device_id, mode, timeout, *, full_cpu=False, discovery_profile=None):
         self.result_directory = None
         root = self.root.resolve()
         kit = root / "engine" / f"{device_id}-buildkit"
@@ -771,7 +809,17 @@ class BuildEngine(WSLSetupMixin):
         if not runner.is_file():
             return False, f"Для {device_name} отсутствует сценарий сборки {runner}"
 
-        nx_source = mode == "nx-source"
+        discovery = mode == "nx-discovery-source"
+        private_wifi = self.wifi_psk is not None
+        if private_wifi and device_id != "netis-nx31":
+            return False, "Пароль Wi-Fi задан для Netis NX31."
+        if discovery and (device_id != "netis-nx31" or discovery_profile is None):
+            return False, "Для обнаружения устройств выберите Netis NX31 и публичный JSON-профиль BPI."
+        try:
+            pairing_sha256 = _file_sha256(discovery_profile) if discovery_profile is not None else None
+        except OSError as exc:
+            return False, f"Не удалось прочитать профиль BPI: {exc}"
+        nx_source = mode in ("nx-source", "nx-discovery-source")
         newest_version = None
         if nx_source:
             try:
@@ -785,14 +833,25 @@ class BuildEngine(WSLSetupMixin):
                 return False, "Закреплённая базовая версия OpenWrt 25.12.6 отсутствует в списке стабильных выпусков."
         version = "25.12.6"
         if device_id == "netis-nx31":
-            version = newest_version if nx_source else self.selected_version()
+            if nx_source:
+                try:
+                    resolver = runpy.run_path(str(kit / "resolve-build-releases.py"))
+                    selectors = resolver["read_selectors"](kit / "packages.txt")
+                    version = resolver["compatible_openwrt"](published_versions, selectors, self.log)
+                except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException) as exc:
+                    return False, f"Не удалось подобрать стабильный OpenWrt для Netis NX31: {exc}"
+            else:
+                version = self.selected_version()
         if not re.fullmatch(r"25\.12\.\d+", version):
             return False, f"Некорректная версия OpenWrt: {version!r}."
 
         started = datetime.now().astimezone()
         backup = kit / "backup" / "backup-OpenWrt.tar.gz"
-        flavor = "-with-backup" if device_id == "netis-nx31" and backup.is_file() and backup.stat().st_size else ""
-        mode_name = "nx-source" if nx_source else "source" if mode == "source" else "fast"
+        flavor = "-with-backup" if device_id == "netis-nx31" and not nx_source and backup.is_file() and backup.stat().st_size else ""
+        image_flavor = "-nx-discovery" if discovery else flavor
+        if private_wifi:
+            image_flavor += "-private-wifi"
+        mode_name = mode if nx_source or mode == "source" else "fast"
         mode_prefix = "" if mode == "imagebuilder" else "source_"
         run_id = uuid.uuid4().hex
         run_name = f"openwrt-{version}{flavor}_{mode_prefix}{run_id}"
@@ -813,21 +872,40 @@ class BuildEngine(WSLSetupMixin):
                     "imagebuilder": "быстрая (ImageBuilder)",
                     "source": "из исходников",
                     "nx-source": "NX Controller, сборка из исходников",
+                    "nx-discovery-source": "NX Controller, с подтверждением новых Netis",
                 }[mode]
                 self.log(f"OpenWrt {version}, {device_name}. Режим {mode_label}.")
                 if nx_source and version != newest_version:
-                    self.log(f"Опубликована OpenWrt {newest_version}. Для BPI используется версия {version} из комплекта платы.")
+                    reason = "версия из комплекта платы" if device_id == "bpi-r4-pro-8x" else "совместимость с AmneziaWG"
+                    self.log(f"Последний стабильный OpenWrt {newest_version}. Выбран OpenWrt {version} ({reason}).")
                 if device_id == "netis-nx31":
                     self.log("Тип образа: с резервной копией настроек." if flavor else "Тип образа: без резервной копии.")
+                    if private_wifi:
+                        self.log("Личный образ Netis с заданным паролем Wi-Fi.")
                 if nx_source:
-                    error = self._stage_build(device_id, mode, timeout, runner, run_name, version, full_cpu)
+                    error = self._stage_build(
+                        device_id, mode, timeout, runner, run_name, version, full_cpu,
+                        discovery_profile=discovery_profile,
+                    )
                 else:
                     error = self._stage_build(device_id, mode, timeout, runner, run_name)
-                if error is None and not self._verified_result(pending, version, flavor, device_id):
+                if error is None and not self._verified_result(pending, version, image_flavor, device_id):
                     error = f"Не удалось подтвердить SHA-256 образа текущей сборки: {pending}."
+                if error is None:
+                    try:
+                        install_script = pending / "reset-and-restore.sh"
+                        shutil.copyfile(root / "engine/reset-and-restore.sh", install_script)
+                        sums_path = "Reports/sha256sums" if device_id == "netis-nx31" else "sha256sums"
+                        with (pending / sums_path).open("a", encoding="utf-8", newline="\n") as sums:
+                            sums.write(f"{_file_sha256(install_script)}  {install_script.name}\n")
+                    except OSError as exc:
+                        error = f"Не удалось добавить сценарий установки со сбросом: {exc}"
                 if error is None and nx_source:
                     try:
-                        self._write_nx_source_lock(pending, device_id, version, newest_version)
+                        self._write_nx_source_lock(
+                            pending, device_id, version, newest_version, discovery=discovery,
+                            pairing_sha256=pairing_sha256,
+                        )
                     except (OSError, ValueError) as exc:
                         error = f"Не удалось подтвердить результат сборки NX Controller: {exc}"
                 if error is not None:
@@ -837,7 +915,7 @@ class BuildEngine(WSLSetupMixin):
 
                 completed = datetime.now().astimezone()
                 stamp = completed.strftime("%Y-%m-%d_%H-%M-%S")
-                output = kit / "output" / f"openwrt-{version}{flavor}_{stamp}_{mode_name}_{run_id[:12]}"
+                output = kit / "output" / f"openwrt-{version}{image_flavor}_{stamp}_{mode_name}_{run_id[:12]}"
                 self.log("SHA-256 образа текущей сборки подтверждена.")
                 self.log(f"Время завершения {completed.isoformat(timespec='seconds')}")
                 self.log(f"Папка результата — {output}")
@@ -861,7 +939,8 @@ class BuildEngine(WSLSetupMixin):
         self.progress(100)
         return True, f"OpenWrt {version} собрана. Образ, SHA-256 и полный журнал сохранены в {output}"
 
-    def _stage_build(self, device_id, mode, timeout, runner, run_name, source_version=None, full_cpu=False):
+    def _stage_build(self, device_id, mode, timeout, runner, run_name, source_version=None, full_cpu=False,
+                     *, discovery_profile=None):
         if mode == "imagebuilder":
             try:
                 archived = self._archive_legacy_output_files()
@@ -879,17 +958,41 @@ class BuildEngine(WSLSetupMixin):
             return "После подготовки не найден wsl.exe."
         try:
             linux_runner = self._wsl_path(exe, "Ubuntu-24.04", runner)
+            discovery_arg = ""
+            pairing_env = ""
+            if discovery_profile is not None:
+                linux_profile = self._wsl_path(exe, "Ubuntu-24.04", discovery_profile)
+                if device_id == "bpi-r4-pro-8x":
+                    pairing_env = f"NX_PAIRING_PROFILE={shlex.quote(linux_profile)} "
+                else:
+                    discovery_arg = f" {shlex.quote(linux_profile)}"
         except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as exc:
             return str(exc)
 
-        if mode == "nx-source":
+        if mode in ("nx-source", "nx-discovery-source"):
             cpu_option = "NX_CONTROLLER_FULL_CPU=1 " if full_cpu and device_id == "netis-nx31" else ""
             command = (
-                f"exec env {cpu_option}NX_CONTROLLER_SOURCE=1 NX_CONTROLLER_OPENWRT_VERSION={shlex.quote(source_version)} "
-                f"bash {shlex.quote(linux_runner)} source {shlex.quote(run_name)}\n"
+                f"exec env {cpu_option}{pairing_env}NX_CONTROLLER_SOURCE=1 "
+                f"NX_CONTROLLER_OPENWRT_VERSION={shlex.quote(source_version)} "
+                f"bash {shlex.quote(linux_runner)} source {shlex.quote(run_name)}{discovery_arg}\n"
             )
         else:
             command = f"exec bash {shlex.quote(linux_runner)} {mode} {run_name}\n"
+        if device_id == "bpi-r4-pro-8x":
+            wan_mac = os.environ.get("NX_BPI_WAN_MAC", "")
+            command = f"export NX_BPI_WAN_MAC={shlex.quote(wan_mac)}\n" + command
+        if self.wifi_psk is not None:
+            command = (
+                "set +x\nset -e\numask 077\n"
+                'wifi_work="$(mktemp -d "$HOME/.nx-wifi.XXXXXXXXXX")"\n'
+                """trap 'rm -f -- "$wifi_work/psk"; rmdir -- "$wifi_work"' EXIT\n"""
+                "trap 'exit 1' HUP INT TERM\n"
+                'export NETIS_WIFI_PSK_FILE="$wifi_work/psk"\n'
+                f"printf '%s\\n' {self.wifi_psk} > \"$NETIS_WIFI_PSK_FILE\"\n"
+                + command.removeprefix("exec ")
+            )
+        else:
+            command = "unset NETIS_WIFI_PSK_FILE\n" + command
         code, lines = self._stream_wsl_command(
             exe, "Ubuntu-24.04", command, timeout=timeout,
             label=f"{device_id}-{mode}-build", user=self.BUILDER_USER,

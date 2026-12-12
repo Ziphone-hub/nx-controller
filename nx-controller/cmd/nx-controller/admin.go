@@ -39,8 +39,8 @@ func runAdmin(ctx context.Context, args []string, in io.Reader, out io.Writer) e
 	var binds []netip.AddrPort
 	var allowed []netip.Prefix
 	var cert, key, sshHostKeys string
-	var luciZone, luciCA string
-	var probe bool
+	var luciZone, luciCA, wireGuardQREndpoint string
+	var probe, wireGuardQRDevices bool
 	if args[0] == "serve-admin" {
 		flags.Func("listen", "private HTTPS IP:PORT (repeatable)", func(value string) error {
 			bind, err := netip.ParseAddrPort(value)
@@ -63,6 +63,8 @@ func runAdmin(ctx context.Context, args []string, in io.Reader, out io.Writer) e
 		flags.StringVar(&sshHostKeys, "ssh-host-keys", "", "trusted Netis SSH host-key fingerprints (JSON)")
 		flags.StringVar(&luciZone, "luci-zone", "", "private DNS zone for separate LuCI origins")
 		flags.StringVar(&luciCA, "luci-router-ca", "", "trusted CA bundle for Netis LuCI HTTPS")
+		flags.StringVar(&wireGuardQREndpoint, "wireguard-qr-endpoint", "", "public host:port of the separate nx_admin tunnel used for phone QR enrollment")
+		flags.BoolVar(&wireGuardQRDevices, "wireguard-qr-device-access", false, "include the NX service route in phone profiles for LuCI access")
 		flags.BoolVar(&probe, "probe-wireguard", false, "probe registered service addresses through nxsvc")
 	}
 	if err := flags.Parse(args[1:]); err != nil {
@@ -115,7 +117,24 @@ func runAdmin(ctx context.Context, args []string, in io.Reader, out io.Writer) e
 	if err != nil {
 		return err
 	}
-	return serveAdmin(ctx, binds, pair, adminpanel.New(store, allowed, check, terminal, luci))
+	var phoneWireGuard *adminpanel.AdminWireGuard
+	if wireGuardQREndpoint != "" {
+		if !inAdminNetworks(netip.MustParseAddr("10.251.0.2"), allowed) {
+			return errors.New("WireGuard QR requires 10.251.0.2 in -allow-from")
+		}
+		var panelAddress netip.AddrPort
+		for _, bind := range binds {
+			if bind.Addr().Is4() && !bind.Addr().IsLoopback() {
+				panelAddress = bind
+				break
+			}
+		}
+		phoneWireGuard, err = adminpanel.NewAdminWireGuard(wireGuardQREndpoint, panelAddress, wireGuardQRDevices)
+		if err != nil {
+			return err
+		}
+	}
+	return serveAdmin(ctx, binds, pair, adminpanel.NewWithAdminWireGuard(store, allowed, check, terminal, luci, phoneWireGuard))
 }
 
 func readAdminLuci(ctx context.Context, zone, caPath string, binds []netip.AddrPort, tlsPair tls.Certificate) (*adminpanel.LuciProxy, error) {

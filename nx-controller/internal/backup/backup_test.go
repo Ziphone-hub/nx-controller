@@ -10,12 +10,49 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"nx-controller/internal/backup"
 	"nx-controller/internal/registry"
 )
+
+func TestEnrollmentBackupRejectsHalfPair(t *testing.T) {
+	root := t.TempDir()
+	state := filepath.Join(root, "etc", "nx-controller")
+	if err := os.MkdirAll(state, 0700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := registry.Open(t.Context(), filepath.Join(state, "nx.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	key := filepath.Join(t.TempDir(), "backup.key")
+	if err := backup.CreateKey(key); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"enrollment.pem", "enrollment.key"} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(state, name)
+			if err := os.WriteFile(path, []byte("fixture TLS member"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Remove(path) })
+			output := filepath.Join(t.TempDir(), "incomplete.nxbackup")
+			if _, err := backup.Create(t.Context(), root, output, key); err == nil ||
+				!strings.Contains(err.Error(), "complete enrollment TLS pair") {
+				t.Fatalf("unexpected incomplete backup result: %v", err)
+			}
+			if _, err := os.Stat(output); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("incomplete backup was published: %v", err)
+			}
+		})
+	}
+}
 
 func TestOnlineBackupAndConfirmedAtomicRestore(t *testing.T) {
 	ctx := t.Context()
@@ -35,6 +72,8 @@ func TestOnlineBackupAndConfirmedAtomicRestore(t *testing.T) {
 		"etc/nx-controller/server-public.key":  []byte("fixture public key"),
 		"etc/nx-controller/tls-chain.pem":      []byte("fixture TLS chain"),
 		"etc/nx-controller/tls.key":            []byte("fixture private TLS key"),
+		"etc/nx-controller/enrollment.pem":     []byte("fixture enrollment certificate"),
+		"etc/nx-controller/enrollment.key":     []byte("fixture private enrollment TLS key"),
 		"etc/nx-wireguard/plan.json":           []byte("fixture configured plan"),
 		"etc/nx-wireguard/server.key":          []byte("fixture private WireGuard key"),
 		"etc/config/nx_backup":                 []byte("fixture backup schedule"),
@@ -128,6 +167,9 @@ func TestOnlineBackupAndConfirmedAtomicRestore(t *testing.T) {
 	}
 	if bytes.Contains(encrypted, []byte("fixture registration token")) || bytes.Contains(encrypted, keyBefore) {
 		t.Fatal("backup leaked plaintext")
+	}
+	if bytes.Contains(encrypted, selected["etc/nx-controller/enrollment.key"]) {
+		t.Fatal("backup leaked the enrollment TLS key")
 	}
 	if _, err := backup.Create(ctx, root, archive, key); !errors.Is(err, os.ErrExist) {
 		t.Fatalf("existing archive must be preserved: %v", err)

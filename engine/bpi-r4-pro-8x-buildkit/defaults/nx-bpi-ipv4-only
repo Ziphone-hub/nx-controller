@@ -1,0 +1,46 @@
+#!/bin/sh
+
+[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = 'bananapi,bpi-r4-pro-8x' ] || exit 0
+
+apply_sysctl() {
+    sysctl -qe -w net.ipv6.conf.default.disable_ipv6=1 net.ipv6.conf.all.disable_ipv6=1 \
+        net.ipv6.conf.default.forwarding=0 net.ipv6.conf.all.forwarding=0
+}
+
+set_option() {
+    [ "$(uci -q get "$1")" = "$2" ] || uci -q set "$1=$2"
+}
+
+disable_network_ipv6() {
+    local section option
+    [ -z "$(uci -q changes network)" ] || return 0
+
+    if uci -q get network.globals.ula_prefix >/dev/null; then
+        uci -q delete network.globals.ula_prefix || return 1
+    fi
+    for section in network.lan network.wan; do
+        [ "$(uci -q get "$section")" = interface ] || continue
+        set_option "$section.ipv6" 0 && set_option "$section.delegate" 0 || return 1
+        for option in ip6addr ip6gw ip6prefix ip6assign ip6hint ip6class ip6ifaceid; do
+            uci -q delete "$section.$option" || true
+        done
+    done
+    if [ "$(uci -q get network.wan6.proto)" = dhcpv6 ]; then
+        set_option network.wan6.disabled 1 || return 1
+    fi
+    [ -z "$(uci -q changes network)" ] || uci -q commit network
+}
+
+disable_ipv6_announcements() {
+    [ -z "$(uci -q changes dhcp)" ] || return 0
+    [ "$(uci -q get dhcp.lan)" = dhcp ] || return 0
+    set_option dhcp.lan.ra disabled && set_option dhcp.lan.dhcpv6 disabled &&
+        set_option dhcp.lan.ndp disabled || return 1
+    [ -z "$(uci -q changes dhcp)" ] || uci -q commit dhcp
+}
+
+apply_sysctl || exit 1
+if [ "${1:-}" = --config ]; then
+    disable_network_ipv6 && disable_ipv6_announcements || exit 1
+fi
+exit 0

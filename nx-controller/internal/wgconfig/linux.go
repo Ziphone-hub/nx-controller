@@ -20,8 +20,9 @@ import (
 )
 
 const (
-	Interface      = "nxsvc"
-	Mark           = "0x4e580007"
+	Interface = "nxsvc"
+	// Keep Podkop's routing bit (0x00100000) clear.
+	Mark           = "0x4e480007"
 	underlayTable  = "250"
 	overlayTable   = "251"
 	underlayRule   = "10"

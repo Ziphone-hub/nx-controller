@@ -3,6 +3,7 @@ package registry
 import (
 	"errors"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -41,7 +42,7 @@ func TestSetDeviceBlockedPreservesWireGuardIdentity(t *testing.T) {
 			t.Fatalf("device after setting blocked=%t: %+v, error %v; want %+v", blocked, device, err, want)
 		}
 		peers, err := store.WireGuardPeers(ctx)
-		if err != nil || len(peers) != 1 || peers[0] != (WireGuardPeer{Address: before.Address, PublicKey: key, Blocked: blocked}) {
+		if err != nil || len(peers) != 1 || !reflect.DeepEqual(peers[0], WireGuardPeer{Address: before.Address, PublicKey: key, Blocked: blocked}) {
 			t.Fatalf("peers after setting blocked=%t: %+v, error %v", blocked, peers, err)
 		}
 	}

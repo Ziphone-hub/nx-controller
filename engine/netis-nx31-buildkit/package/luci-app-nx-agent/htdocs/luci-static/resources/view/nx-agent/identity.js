@@ -57,6 +57,7 @@ async function readIdentity() {
 		identity: ['missing', 'ready', 'invalid'].includes(status.identity) ? status.identity : 'unavailable',
 		registration: status.registration,
 		registrationError: status.registration_error,
+		discovery: status.discovery === true,
 		address: typeof status.address === 'string' && /^\d{1,3}(\.\d{1,3}){3}$/.test(status.address)
 			? status.address : null,
 		controllerUrl: typeof status.controller_url === 'string' ? status.controller_url : '',
@@ -83,7 +84,8 @@ function registrationLabel(identity) {
 	case 'unconfigured': return _('Setup required');
 	case 'idle': return _('Ready to register');
 	case 'queued': return _('Queued');
-	case 'pending': return _('Awaiting approval');
+	case 'discovering': return _('Preparing automatic registration');
+	case 'pending': return identity.discovery ? _('Awaiting approval in the BPI panel') : _('Awaiting approval');
 	case 'registered': return _('Registered');
 	case 'error':
 		switch (identity.registrationError) {
@@ -156,13 +158,32 @@ return view.extend({
 				'click': () => this.refresh()
 			}, _('Refresh'))
 		];
-		if (this.canWrite && this.identity.identity === 'missing')
+		if (!this.identity.discovery && this.canWrite && this.identity.identity === 'missing')
 			buttons.push(' ', E('button', {
 				'type': 'button',
 				'class': 'btn cbi-button cbi-button-action',
 				'disabled': this.pending || null,
 				'click': () => this.confirmKey()
 			}, _('Create local key')));
+
+		const summary = [
+			E('div', { 'class': 'table' }, contents),
+			E('p', {}, buttons),
+			E('h3', {}, _('Controller registration'))
+		];
+		if (this.identity.discovery) {
+			this.enabledInput = null;
+			const rows = [
+				row(_('Registration mode'), _('Automatic request')),
+				row(_('Registration status'), registrationLabel(this.identity))
+			];
+			if (this.identity.controllerUrl)
+				rows.push(row(_('Controller address'), this.identity.controllerUrl));
+			if (this.identity.registration === 'registered' && this.identity.address)
+				rows.push(row(_('Assigned VPN address'), this.identity.address));
+			dom.content(this.section, [...summary, E('div', { 'class': 'table' }, rows)]);
+			return;
+		}
 
 		const settingsUnavailable = enabled === null || !this.identity.registration ||
 			this.identity.registration === 'unavailable';
@@ -209,12 +230,7 @@ return view.extend({
 			E('div', { 'class': 'table' }, registrationRows),
 			this.canWrite ? E('p', {}, [this.saveButton, ' ', this.requestButton]) : ''
 		]);
-		dom.content(this.section, [
-			E('div', { 'class': 'table' }, contents),
-			E('p', {}, buttons),
-			E('h3', {}, _('Controller registration')),
-			form
-		]);
+		dom.content(this.section, [...summary, form]);
 		this.updateSettingsActions();
 	},
 
@@ -227,7 +243,7 @@ return view.extend({
 	},
 
 	canRequestRegistration() {
-		return !this.enabledInput.disabled && !this.settingsDraft() &&
+		return this.enabledInput?.disabled === false && !this.settingsDraft() &&
 			this.identity.enabled === true && this.identity.identity === 'ready' &&
 			this.identity.tokenConfigured && !!this.identity.controllerUrl &&
 			this.identity.registration !== 'queued';
@@ -317,7 +333,7 @@ return view.extend({
 		if (this.pending)
 			return;
 
-		const draft = this.enabledInput.disabled ? null : this.settingsDraft();
+		const draft = this.enabledInput?.disabled === false ? this.settingsDraft() : null;
 		this.pending = true;
 		this.feedback.textContent = _('Reading NX-Agent status…');
 		this.renderIdentity(draft);

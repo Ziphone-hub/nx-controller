@@ -1,1 +1,13 @@
+/etc/config/nx_controller
+/etc/nx-controller/ca.pem
+/etc/nx-controller/ca.key
+/etc/nx-controller/tls-chain.pem
+/etc/nx-controller/tls.key
+/etc/nx-controller/registration.token
+/etc/nx-controller/server-public.key
+/etc/nx-controller/netis-ssh-host-keys.json
+/etc/nx-controller/netis-luci-ca.pem
 /etc/nx-controller/standby-only
+/etc/nx-controller/enrollment.pem
+/etc/nx-controller/enrollment.key
+/etc/nftables.d/42-nx-phone-luci.nft

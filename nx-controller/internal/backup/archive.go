@@ -33,7 +33,7 @@ type manifest struct {
 }
 
 func paths() []string {
-	return append([]string{databasePath}, optionalPaths[:]...)
+	return append([]string{databasePath, phonePath}, optionalPaths[:]...)
 }
 
 func seal(info Info, files map[string][]byte, key []byte) ([]byte, error) {
@@ -157,6 +157,11 @@ func unpack(compressed []byte) (info Info, files map[string][]byte, err error) {
 			return Info{}, nil, fmt.Errorf("invalid backup member: %s", entry.Path)
 		}
 		collected[entry.Path] = content
+		if entry.Path == phonePath {
+			if _, err := decodePhone(content); err != nil {
+				return Info{}, nil, err
+			}
+		}
 	}
 	if _, err := tr.Next(); !errors.Is(err, io.EOF) {
 		return Info{}, nil, errors.New("unexpected data after backup members")
@@ -186,11 +191,20 @@ func validateManifest(m manifest) error {
 			file.Size < 0 || file.Size > maxDataSize-size || !validHex(file.SHA256, 32) {
 			return errors.New("invalid, duplicate or oversized backup member")
 		}
+		if file.Path == phonePath && (file.Size == 0 || file.Size >= 512) {
+			return errors.New("invalid phone backup member size")
+		}
+		if (file.Path == enrollmentCertPath || file.Path == enrollmentKeyPath) && file.Size == 0 {
+			return errors.New("empty enrollment TLS member in backup manifest")
+		}
 		seen[file.Path] = true
 		size += file.Size
 	}
 	if !seen[databasePath] || size != m.RestoredBytes {
 		return errors.New("backup manifest is missing the database or has an invalid total size")
+	}
+	if seen[enrollmentCertPath] != seen[enrollmentKeyPath] {
+		return errors.New("backup manifest has an incomplete enrollment TLS pair")
 	}
 	return nil
 }

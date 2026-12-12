@@ -8,6 +8,23 @@ const words = {
     loginDenied: "Проверьте пароль и попробуйте снова.", sessionExpired: "Сессия истекла. Войдите снова.",
     failed: "Не удалось выполнить действие. Попробуйте снова.", busy: "Слишком много запросов. Попробуйте позже.",
     loading: "Загрузка…", devices: "Устройства", groups: "Группы", registrations: "Заявки",
+    phoneWireGuard: "Доступ с iPhone", phoneCreateQR: "Создать QR-код", phoneHideQR: "Скрыть QR-код",
+    phonePanelAddress: "Панель по VPN", phoneQRAlt: "QR-код профиля WireGuard для iPhone",
+    phoneAllowedIPs: "Разрешённые IP (Allowed IPs)",
+    phoneEditRoutes: "В импортированном туннеле WireGuard откройте настройки узла, укажите эти адреса в поле «Разрешённые IP» и включите туннель заново.",
+    phoneOpenLuCI: "Для доступа к роутеру в панели откройте «Устройства», нажмите «Управление» у нужного устройства, затем «Открыть LuCI в новой вкладке».",
+    phoneImportQR: "В WireGuard на iPhone нажмите «+» → «Создать из QR-кода», отсканируйте код и включите туннель. Затем откройте адрес панели в Safari.",
+    phoneQRPrivate: "QR-код содержит закрытый ключ. Отсканируйте его с этого экрана и не сохраняйте снимок.",
+    phoneReady: "Создайте профиль WireGuard, чтобы открывать панель через сотовую сеть.",
+    phoneManaged: "Профиль выпущен. Чтобы получить новый QR-код, сначала отзовите текущий доступ.",
+    phoneOccupied: "Адрес для iPhone уже используется в другом профиле WireGuard.",
+    phoneRevoke: "Отозвать доступ", phoneRevokePrompt: "Текущий профиль перестанет подключаться к панели.",
+    phoneRevoked: "Доступ отозван.",
+    wireguard_unavailable: "Административный туннель WireGuard недоступен.",
+    wireguard_peer_exists: "Адрес для iPhone уже занят. Обновите состояние доступа.",
+    wireguard_peer_unchanged: "Профиль остался без изменений. Обновите состояние доступа.",
+    wireguard_change_from_phone: "Для выпуска или отзыва профиля откройте панель с другого устройства.",
+    wireguard_busy: "WireGuard занят. Обновите состояние доступа и попробуйте снова.",
     export: "Скачать CSV", exportFailed: "Не удалось скачать CSV. Попробуйте снова.",
     search: "Поиск", searchHint: "MAC, имя или IP", group: "Группа", allGroups: "Все группы",
     ungrouped: "Без группы", state: "Состояние", allStates: "Все устройства",
@@ -43,6 +60,14 @@ const words = {
     groupCreated: "Группа создана.", groupRenamed: "Группа переименована.", groupDeleted: "Группа удалена.",
     deviceRenamed: "Имя устройства сохранено.", groupAssigned: "Группа устройства обновлена.",
     approved: "Заявка одобрена. Новый ключ будет применён после обновления плана WireGuard на BPI.",
+    discoveredDevices: "Допуск Netis", registrationChanges: "Смена ключей",
+    noDiscoveries: "Заявок на допуск пока нет.", discoveryPending: "Новое устройство ожидает допуска",
+    discoveryReplacement: "Переустановка. При допуске BPI заменит текущий ключ WireGuard.",
+    allowDiscovery: "Разрешить", allowReplacement: "Разрешить замену",
+    discoveryApproved: "Netis допущен и поднимет туннель автоматически.",
+    discoveryReplaced: "Netis допущен с новым ключом и поднимет туннель автоматически.",
+    discovery_not_found: "Срок действия заявки истёк или её уже обработали. Обновите список.",
+    discovery_conflict: "Данные устройства изменились или ключ занят. Обновите список.",
     noGroups: "Групп пока нет.", noRegistrations: "Ожидающих заявок нет.",
     registrationToken: "Токен регистрации", rotateToken: "Заменить токен",
     rotateTokenNotice: "Старый токен перестанет действовать сразу. Новый токен покажется один раз.",
@@ -50,6 +75,8 @@ const words = {
     tokenCopied: "Токен скопирован.", tokenSelected: "Токен выделен для копирования.",
     tokenRotateFailed: "Не удалось получить новый токен. Если связь прервалась, снова выполните замену.",
     tokenRotated: "Токен регистрации заменён",
+    discoveryAuditApproved: "Новый Netis одобрен",
+    discoveryAuditReplaced: "Netis допущен после переустановки",
     publicKey: "Публичный ключ", expires: "Срок действия", missingName: "Введите имя.",
     jobs: "Задания WireGuard", audit: "Журнал", selectPage: "Выбрать страницу",
     clearSelection: "Снять выбор", selectDevice: "Выбрать устройство",
@@ -96,6 +123,23 @@ const words = {
     loginDenied: "Check your password and try again.", sessionExpired: "Your session expired. Sign in again.",
     failed: "The action failed. Try again.", busy: "Too many requests. Try again later.",
     loading: "Loading…", devices: "Devices", groups: "Groups", registrations: "Requests",
+    phoneWireGuard: "iPhone access", phoneCreateQR: "Create QR code", phoneHideQR: "Hide QR code",
+    phonePanelAddress: "Panel over VPN", phoneQRAlt: "QR code for the iPhone WireGuard profile",
+    phoneAllowedIPs: "Allowed IPs",
+    phoneEditRoutes: "In your imported WireGuard tunnel, open the peer settings, enter these addresses in Allowed IPs, then turn the tunnel off and back on.",
+    phoneOpenLuCI: "To reach a router from the panel, go to Devices, select Manage on the device, then select Open LuCI in a new tab.",
+    phoneImportQR: "In WireGuard on your iPhone, tap +, select Create from QR code, scan the code, and turn on the tunnel. Then open the panel address in Safari.",
+    phoneQRPrivate: "The QR code contains a private key. Scan it from this screen and avoid saving a screenshot.",
+    phoneReady: "Create a WireGuard profile to open the panel over a cellular connection.",
+    phoneManaged: "A profile has been issued. Revoke its access before creating another QR code.",
+    phoneOccupied: "The iPhone address is already in use by another WireGuard profile.",
+    phoneRevoke: "Revoke access", phoneRevokePrompt: "The current profile will lose access to the panel.",
+    phoneRevoked: "Access revoked.",
+    wireguard_unavailable: "The administrative WireGuard tunnel is unavailable.",
+    wireguard_peer_exists: "The iPhone address is already in use. Refresh the access status.",
+    wireguard_peer_unchanged: "The profile is unchanged. Refresh the access status.",
+    wireguard_change_from_phone: "Open the panel on another device to issue or revoke this profile.",
+    wireguard_busy: "WireGuard is busy. Refresh the access status and try again.",
     export: "Download CSV", exportFailed: "The CSV download failed. Try again.",
     search: "Search", searchHint: "MAC, name, or IP", group: "Group", allGroups: "All groups",
     ungrouped: "Ungrouped", state: "State", allStates: "All devices",
@@ -131,6 +175,14 @@ const words = {
     groupCreated: "Group created.", groupRenamed: "Group renamed.", groupDeleted: "Group deleted.",
     deviceRenamed: "Device name saved.", groupAssigned: "Device group updated.",
     approved: "Request approved. The new key takes effect after the WireGuard plan is updated on the BPI.",
+    discoveredDevices: "Netis access", registrationChanges: "Key changes",
+    noDiscoveries: "No access requests yet.", discoveryPending: "New device awaiting access",
+    discoveryReplacement: "Reinstallation. Allowing access replaces the current WireGuard key.",
+    allowDiscovery: "Allow", allowReplacement: "Allow replacement",
+    discoveryApproved: "Netis has been allowed and will bring up the tunnel automatically.",
+    discoveryReplaced: "Netis has been allowed with its new key and will bring up the tunnel automatically.",
+    discovery_not_found: "The request expired or was already processed. Refresh the list.",
+    discovery_conflict: "The device changed or the key is in use. Refresh the list.",
     noGroups: "There are no groups yet.", noRegistrations: "There are no pending requests.",
     registrationToken: "Registration token", rotateToken: "Replace token",
     rotateTokenNotice: "The old token stops working immediately. The new token is shown once.",
@@ -138,6 +190,8 @@ const words = {
     tokenCopied: "Token copied.", tokenSelected: "Token selected for copying.",
     tokenRotateFailed: "Could not retrieve the new token. If the connection dropped, replace the token again.",
     tokenRotated: "Registration token replaced",
+    discoveryAuditApproved: "New Netis approved",
+    discoveryAuditReplaced: "Netis allowed after reinstallation",
     publicKey: "Public key", expires: "Expires", missingName: "Enter a name.",
     jobs: "WireGuard jobs", audit: "Audit log", selectPage: "Select page",
     clearSelection: "Clear selection", selectDevice: "Select device",
@@ -183,8 +237,10 @@ const $ = id => document.getElementById(id);
 const nav = [...document.querySelectorAll("[data-view]")];
 const sortButtons = [...document.querySelectorAll("[data-sort]")];
 const pageSizes = [25, 50, 100, 500];
-const viewNames = ["devices", "groups", "registrations", "jobs", "firmware", "audit"];
+const viewNames = ["devices", "groups", "registrations", "jobs", "admin-wireguard", "firmware", "audit"];
+const adminWireGuardPath = "/api/admin-wireguard";
 const operationsPageSize = 25;
+const discoveryRefreshInterval = 10_000;
 const statuses = ["online", "offline", "unknown"];
 const availabilityNodes = new Map();
 const state = {
@@ -192,6 +248,9 @@ const state = {
   view: "devices",
   groups: [],
   devices: [],
+  discoveries: [],
+  discoveryApprovals: new Set(),
+  discoveryTimer: 0,
   registrations: [],
   tokenRotation: null,
   selection: new Map(),
@@ -203,6 +262,9 @@ const state = {
   firmwareTarget: null,
   firmwareOperation: null,
   firmwareBusy: false,
+  adminWireGuard: null,
+  wireGuardQR: null,
+  wireGuardIssue: null,
   availability: new Map(),
   total: 0,
   filters: { q: "", group: "", state: "all", sort: "mac", direction: "asc", page: 1, page_size: 25 },
@@ -274,12 +336,16 @@ function localize() {
   document.querySelectorAll("[data-placeholder-i18n]").forEach(node => {
     node.placeholder = t(node.dataset.placeholderI18n);
   });
+  document.querySelectorAll("[data-alt-i18n]").forEach(node => {
+    node.alt = t(node.dataset.altI18n);
+  });
   document.querySelectorAll("[data-message]").forEach(node => {
     if (node.dataset.message) node.textContent = t(node.dataset.message);
   });
   renderGroupOptions();
   renderDevices();
   renderGroups();
+  renderDiscoveries();
   renderRegistrations();
   renderJobs();
   renderFirmware();
@@ -295,15 +361,16 @@ class APIError extends Error {
 }
 
 function errorKey(error) {
-  if ((error.code === "invalid_firmware_request" || error.code?.startsWith("firmware_")) &&
+  if ((error.code === "invalid_firmware_request" || error.code?.startsWith("firmware_") ||
+      error.code?.startsWith("wireguard_") || error.code?.startsWith("discovery_")) &&
       Object.hasOwn(words[language], error.code)) return error.code;
   return error.status === 429 ? "busy" : "failed";
 }
 
-async function api(path, { method = "GET", body, signal, publicRequest = false, raw = false, keepalive = false } = {}) {
+async function api(path, { method = "GET", body, signal, publicRequest = false, raw, keepalive = false } = {}) {
   const session = state.session;
   if (!publicRequest && !session) throw new APIError(401);
-  const headers = new Headers({ Accept: raw ? "text/csv" : "application/json" });
+  const headers = new Headers({ Accept: raw || "application/json" });
   const multipart = body instanceof FormData;
   if (body !== undefined && !multipart) headers.set("Content-Type", "application/json");
   if (method !== "GET" && !publicRequest) headers.set("X-NX-CSRF", session.csrf);
@@ -337,6 +404,8 @@ function endSession(message) {
   state.session = null;
   clearTimeout(state.expiryTimer);
   clearTimeout(state.filterTimer);
+  clearTimeout(state.discoveryTimer);
+  state.discoveryApprovals.clear();
   stopProbe();
   for (const controller of state.loads.values()) controller.abort();
   state.loads.clear();
@@ -350,6 +419,8 @@ function endSession(message) {
   if ($("management-dialog").open) $("management-dialog").close();
   state.devices = [];
   state.groups = [];
+  state.discoveries = [];
+  renderDiscoveries();
   state.registrations = [];
   state.selection.clear();
   state.jobs = { items: [], total: 0, offset: 0 };
@@ -360,6 +431,11 @@ function endSession(message) {
   state.firmwareTarget = null;
   state.firmwareOperation = null;
   state.firmwareBusy = false;
+  state.adminWireGuard = null;
+  state.wireGuardIssue = null;
+  hideWireGuardQR();
+  renderAdminWireGuard();
+  setMessage("admin-wireguard-message");
   $("firmware-stage").reset();
   $("firmware-apply").reset();
   $("job-form").reset();
@@ -423,6 +499,7 @@ function startSession(payload) {
   setMessage("login-message");
   showView("devices");
   loadGroups();
+  scheduleDiscoveryRefresh(0);
 }
 
 async function restoreSession() {
@@ -463,20 +540,20 @@ function reportActivity(event) {
     .finally(() => { session.activityPending = false; });
 }
 
-async function load(kind, path, apply) {
+async function load(kind, path, apply, quiet = false) {
   const session = state.session;
   if (!session) return;
   state.loads.get(kind)?.abort();
   const controller = new AbortController();
   state.loads.set(kind, controller);
-  setMessage(kind + "-message", "loading");
+  if (!quiet) setMessage(kind + "-message", "loading");
   try {
     const response = await api(path, { signal: controller.signal });
     if (state.session !== session || controller.signal.aborted) return;
     setMessage(kind + "-message");
     apply(response);
   } catch (error) {
-    if (state.session === session && !controller.signal.aborted) {
+    if (!quiet && state.session === session && !controller.signal.aborted) {
       setMessage(kind + "-message", errorKey(error), "error");
     }
   } finally {
@@ -535,6 +612,32 @@ function loadRegistrations() {
     renderRegistrations();
     if (!state.registrations.length) setMessage("registrations-message", "noRegistrations");
   });
+}
+
+function loadDiscoveries(quiet = false) {
+  return load("discoveries", "/api/discoveries", payload => {
+    if (!Array.isArray(payload)) throw new Error("Invalid discovery response");
+    if (JSON.stringify(payload) !== JSON.stringify(state.discoveries)) {
+      state.discoveries = payload;
+      renderDiscoveries();
+    }
+    if (!payload.length) setMessage("discoveries-message", "noDiscoveries");
+  }, quiet);
+}
+
+function scheduleDiscoveryRefresh(delay = discoveryRefreshInterval) {
+  clearTimeout(state.discoveryTimer);
+  const session = state.session;
+  if (!session || document.hidden) return;
+  state.discoveryTimer = setTimeout(async () => {
+    if (state.session !== session || document.hidden) return;
+    if (!state.loads.has("discoveries") && !state.discoveryApprovals.size) await loadDiscoveries(true);
+    if (state.session === session) scheduleDiscoveryRefresh();
+  }, delay);
+}
+
+function refreshRegistrationRequests() {
+  return Promise.all([loadDiscoveries(), loadRegistrations()]);
 }
 
 function clearRegistrationToken() {
@@ -599,6 +702,7 @@ async function copyRegistrationToken() {
 
 function showView(name) {
   if (state.view !== name || $("workspace").hidden) setMessage("notice");
+  if (state.view === "admin-wireguard" && name !== state.view) hideWireGuardQR();
   state.view = name;
   for (const view of viewNames) $(view + "-view").hidden = view !== name;
   for (const button of nav) {
@@ -613,8 +717,9 @@ function showView(name) {
     clearTimeout(state.filterTimer);
     state.loads.get("devices")?.abort();
     if (name === "groups") loadGroups();
-    if (name === "registrations") loadRegistrations();
+    if (name === "registrations") refreshRegistrationRequests();
     if (name === "jobs") loadJobs();
+    if (name === "admin-wireguard") loadAdminWireGuard();
     if (name === "firmware") loadFirmware();
     if (name === "audit") loadAudit();
   }
@@ -917,6 +1022,7 @@ function renderAudit() {
   const actions = { wireguard_job_created: "queueJob", wireguard_job_cancelled: "cancelPending",
     devices_blocked: "blockDevices", devices_unblocked: "unblockDevices", devices_deleted: "deleteDevices",
     registration_token_rotated: "tokenRotated",
+    discovery_approved: "discoveryAuditApproved", discovery_replaced: "discoveryAuditReplaced",
     firmware_stage_verified: "firmwareState_verified", firmware_apply_accepted: "firmwareState_accepted",
     firmware_result_uncertain: "firmwareState_uncertain", firmware_discarded: "firmwareDiscarded",
     firmware_review_confirmed: "firmwareReleased" };
@@ -934,6 +1040,107 @@ function renderAudit() {
   $("audit-list").replaceChildren(...items);
   if (!items.length && !$("audit-message").dataset.message) setMessage("audit-message", "noAudit");
   renderOperationsPage("audit");
+}
+
+function renderAdminWireGuard() {
+  const status = state.adminWireGuard;
+  const statusKeys = { ready: "phoneReady", managed: "phoneManaged", occupied: "phoneOccupied" };
+  const phase = status?.available ? status.state : "unavailable";
+  let message = status ? statusKeys[phase] || "wireguard_unavailable" : "";
+  if (["ready", "managed"].includes(phase) && !status.can_change) message = "wireguard_change_from_phone";
+  if (state.wireGuardQR && phase === "managed") message = "";
+  setMessage("admin-wireguard-status", message);
+
+  const canChange = status?.can_change === true;
+  $("create-admin-wireguard").hidden = !canChange || phase !== "ready" || Boolean(state.wireGuardQR);
+  $("revoke-admin-wireguard").hidden = !canChange || phase !== "managed";
+  $("admin-wireguard-actions").hidden = $("create-admin-wireguard").hidden && $("revoke-admin-wireguard").hidden;
+  for (const id of ["create-admin-wireguard", "revoke-admin-wireguard", "refresh-admin-wireguard"]) {
+    $(id).disabled = Boolean(state.wireGuardIssue);
+  }
+
+  const allowedIPs = Array.isArray(status?.allowed_ips) ? status.allowed_ips : [];
+  const showRoutes = (phase === "ready" || phase === "managed") && allowedIPs.length > 0;
+  $("admin-wireguard-routes").hidden = !showRoutes;
+  $("admin-wireguard-allowed-ips").textContent = showRoutes ? allowedIPs.join(", ") : "";
+  $("admin-wireguard-edit").hidden = phase !== "managed";
+  $("admin-wireguard-luci").hidden = !allowedIPs.includes("10.250.0.0/20");
+
+  const address = $("admin-wireguard-panel-url");
+  address.textContent = "";
+  address.removeAttribute("href");
+  $("admin-wireguard-address").hidden = true;
+  if (!status?.available || typeof status.panel_url !== "string") return;
+  try {
+    const url = new URL(status.panel_url);
+    if (url.protocol !== "https:" || url.username || url.password) return;
+    address.href = url.href;
+    address.textContent = url.href;
+    $("admin-wireguard-address").hidden = false;
+  } catch {
+    // Keep an invalid address out of the panel.
+  }
+}
+
+async function loadAdminWireGuard() {
+  if (state.wireGuardIssue) return;
+  state.adminWireGuard = null;
+  renderAdminWireGuard();
+  await load("admin-wireguard", adminWireGuardPath, status => {
+    state.adminWireGuard = status;
+    if (!status?.available || status.state !== "managed") hideWireGuardQR();
+    renderAdminWireGuard();
+  });
+}
+
+function hideWireGuardQR() {
+  if (state.wireGuardIssue) state.wireGuardIssue.show = false;
+  $("admin-wireguard-qr").hidden = true;
+  $("admin-wireguard-image").removeAttribute("src");
+  if (state.wireGuardQR) URL.revokeObjectURL(state.wireGuardQR);
+  state.wireGuardQR = null;
+}
+
+async function issueAdminWireGuard() {
+  const session = state.session;
+  if (!session || state.wireGuardIssue || state.adminWireGuard?.state !== "ready" || !state.adminWireGuard.can_change) return;
+  const issue = { show: true };
+  state.wireGuardIssue = issue;
+  renderAdminWireGuard();
+  setMessage("admin-wireguard-message", "loading");
+  let message = "";
+  try {
+    const png = await api(adminWireGuardPath, { method: "POST", raw: "image/png" });
+    if (png.type !== "image/png" || !png.size) throw new Error("Invalid QR code response");
+    if (state.session === session && issue.show && state.view === "admin-wireguard" && !document.hidden) {
+      state.wireGuardQR = URL.createObjectURL(png);
+      $("admin-wireguard-image").src = state.wireGuardQR;
+      $("admin-wireguard-qr").hidden = false;
+      $("hide-admin-wireguard").focus();
+    }
+  } catch (error) {
+    message = errorKey(error);
+  } finally {
+    if (state.session === session && state.wireGuardIssue === issue) {
+      state.wireGuardIssue = null;
+      if (state.view === "admin-wireguard") {
+        await loadAdminWireGuard();
+        if (message && state.session === session) setMessage("admin-wireguard-message", message, "error");
+      }
+    }
+  }
+}
+
+function revokeAdminWireGuard(caller) {
+  if (state.adminWireGuard?.state !== "managed" || !state.adminWireGuard.can_change) return;
+  openDialog({
+    title: "phoneRevoke", confirm: "phoneRevoke", danger: true, caller,
+    path: adminWireGuardPath, method: "DELETE", description: () => t("phoneRevokePrompt"),
+    success: "phoneRevoked", refresh: () => {
+      hideWireGuardQR();
+      return loadAdminWireGuard();
+    },
+  });
 }
 
 function loadFirmware() {
@@ -1065,6 +1272,53 @@ function renderGroups() {
   $("groups-list").replaceChildren(...items);
 }
 
+async function allowDiscovery(request, caller) {
+  const session = state.session;
+  const id = request.request_id;
+  if (!session || state.discoveryApprovals.has(id)) return;
+  state.discoveryApprovals.add(id);
+  caller.disabled = true;
+  setMessage("notice");
+  try {
+    await api("/api/discoveries/" + encodeURIComponent(id) + "/accept", {
+      method: "POST", body: { replace_existing: request.replacement === true },
+    });
+    if (state.session !== session) return;
+    setMessage("notice", request.replacement ? "discoveryReplaced" : "discoveryApproved");
+    await loadDiscoveries();
+  } catch (error) {
+    if (state.session !== session) return;
+    setMessage("notice", errorKey(error), "error");
+    if (error.status === 404 || error.status === 409) await loadDiscoveries();
+  } finally {
+    if (state.session === session) {
+      state.discoveryApprovals.delete(id);
+      if (caller.isConnected) caller.disabled = false;
+      else if (state.discoveries.some(item => item.request_id === id)) renderDiscoveries();
+    }
+  }
+}
+
+function renderDiscoveries() {
+  const count = state.discoveries.length;
+  $("registrations-nav").textContent = t("registrations") + (count ? " (" + number(count) + ")" : "");
+  const items = state.discoveries.map(request => {
+    const row = element("li");
+    const main = element("div", undefined, "resource-main");
+    main.append(
+      element("h3", request.mac, "mono"),
+      element("span", t(request.replacement ? "discoveryReplacement" : "discoveryPending"), "muted"),
+      element("span", t("expires") + " " + date(request.expires_at), "muted"),
+    );
+    const approve = button(request.replacement ? "allowReplacement" : "allowDiscovery",
+      caller => allowDiscovery(request, caller), request.replacement ? "danger" : "primary", request.mac);
+    approve.disabled = state.discoveryApprovals.has(request.request_id);
+    row.append(main, approve);
+    return row;
+  });
+  $("discoveries-list").replaceChildren(...items);
+}
+
 function renderRegistrations() {
   const items = state.registrations.map(request => {
     const row = element("li");
@@ -1148,8 +1402,9 @@ function openDialog(config) {
   }
   const submit = $("dialog-submit");
   submit.textContent = t(config.confirm || "save");
-  submit.classList.toggle("danger", config.confirm === "delete");
-  submit.classList.toggle("primary", config.confirm !== "delete");
+  const destructive = config.danger || config.confirm === "delete";
+  submit.classList.toggle("danger", destructive);
+  submit.classList.toggle("primary", !destructive);
   setMessage("dialog-error");
   dialog.showModal();
   const focus = config.field === "name" ? $("dialog-name") :
@@ -1634,7 +1889,7 @@ async function downloadCSV() {
   const session = state.session;
   $("export").disabled = true;
   try {
-    const blob = await api("/api/devices.csv?" + query(false), { raw: true });
+    const blob = await api("/api/devices.csv?" + query(false), { raw: "text/csv" });
     if (state.session !== session) return;
     const href = URL.createObjectURL(blob);
     const download = element("a");
@@ -1698,6 +1953,8 @@ $("login-form").addEventListener("submit", async event => {
 
 $("logout").addEventListener("click", async () => {
   const session = state.session;
+  hideWireGuardQR();
+  renderAdminWireGuard();
   $("logout").disabled = true;
   try {
     await api("/api/logout", { method: "POST", body: {} });
@@ -1711,9 +1968,16 @@ $("logout").addEventListener("click", async () => {
 
 for (const name of ["pointerdown", "click", "keydown"]) document.addEventListener(name, reportActivity, true);
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) stopProbe();
-  else if (state.session?.expires <= Date.now()) endSession("sessionExpired");
-  else scheduleProbe();
+  if (document.hidden) {
+    stopProbe();
+    clearTimeout(state.discoveryTimer);
+    hideWireGuardQR();
+    renderAdminWireGuard();
+  } else if (state.session?.expires <= Date.now()) endSession("sessionExpired");
+  else {
+    scheduleProbe();
+    scheduleDiscoveryRefresh(0);
+  }
 });
 for (const item of nav) item.addEventListener("click", () => showView(item.dataset.view));
 for (const item of sortButtons) item.addEventListener("click", () => sortBy(item.dataset.sort, true));
@@ -1766,6 +2030,14 @@ for (const operation of ["block", "unblock", "delete"]) {
   $("bulk-" + operation).addEventListener("click", event => manageSelection(operation, event.currentTarget));
 }
 $("job-form").addEventListener("submit", createJob);
+$("refresh-admin-wireguard").addEventListener("click", loadAdminWireGuard);
+$("create-admin-wireguard").addEventListener("click", issueAdminWireGuard);
+$("revoke-admin-wireguard").addEventListener("click", event => revokeAdminWireGuard(event.currentTarget));
+$("hide-admin-wireguard").addEventListener("click", () => {
+  hideWireGuardQR();
+  renderAdminWireGuard();
+  $("admin-wireguard-title").focus();
+});
 $("refresh-firmware").addEventListener("click", loadFirmware);
 $("firmware-stage").addEventListener("submit", stageFirmware);
 $("firmware-apply").addEventListener("submit", event => finishFirmware(event));
@@ -1790,7 +2062,7 @@ $("create-group").addEventListener("click", event => openDialog({
   title: "createGroup", field: "name", caller: event.currentTarget,
   path: "/api/groups", method: "POST", success: "groupCreated", refresh: loadGroups,
 }));
-$("refresh-registrations").addEventListener("click", () => loadRegistrations());
+$("refresh-registrations").addEventListener("click", refreshRegistrationRequests);
 $("open-registration-token").addEventListener("click", () => {
   if (!state.session) return;
   clearRegistrationToken();
@@ -1816,6 +2088,7 @@ $("action-dialog").addEventListener("cancel", event => {
 $("action-dialog").addEventListener("close", () => {
   const caller = state.dialog?.caller;
   state.dialog = null;
+  $("dialog-code").value = "";
   $("dialog-submit").disabled = false;
   $("dialog-cancel").disabled = false;
   if (state.session && caller?.isConnected) caller.focus();
@@ -1857,6 +2130,8 @@ $("terminal-dialog").addEventListener("close", event => {
   if (state.session && $("management-dialog").open) $("management-terminal").focus();
 });
 window.addEventListener("pagehide", () => {
+  hideWireGuardQR();
+  renderAdminWireGuard();
   clearRegistrationToken();
   if ($("registration-token-dialog").open) $("registration-token-dialog").close();
   closeTerminal();

@@ -2,3 +2,6 @@
 /etc/nx-agent/registration.token
 /etc/nx-agent/registration.poll
 /etc/nx-agent/registration.state
+/etc/nx-agent/registration-ca.pem
+/etc/nx-agent/enrollment.sha256
+/etc/nx-agent/discovery.sha256

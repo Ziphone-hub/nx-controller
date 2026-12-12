@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net"
 	"time"
 )
@@ -16,6 +17,10 @@ const (
 	ChallengePath = "/api/v1/register/challenge"
 	RegisterPath  = "/api/v1/register"
 	StatusPath    = "/api/v1/register/status"
+
+	DiscoveryChallengePath = "/api/v1/discovery/challenge"
+	DiscoveryPath          = "/api/v1/discovery"
+	DiscoveryStatusPath    = "/api/v1/discovery/status"
 )
 
 type ChallengeRequest struct {
@@ -35,10 +40,22 @@ type CompleteRequest struct {
 }
 
 type Result struct {
-	Status    string     `json:"status"`
-	Address   string     `json:"address,omitempty"`
-	RequestID string     `json:"request_id,omitempty"`
-	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	Status        string     `json:"status"`
+	Address       string     `json:"address,omitempty"`
+	RequestID     string     `json:"request_id,omitempty"`
+	ExpiresAt     *time.Time `json:"expires_at,omitempty"`
+	DiscoveryCode string     `json:"verification_code,omitempty"`
+}
+
+// DiscoveryVerificationCode identifies the locally generated WireGuard key
+// for comparison with the physical device before it is granted access.
+func DiscoveryVerificationCode(publicKey string) (string, error) {
+	key, err := ParsePublicKey(publicKey)
+	if err != nil {
+		return "", err
+	}
+	digest := sha256.Sum256(key.Bytes())
+	return fmt.Sprintf("%X", digest[:8]), nil
 }
 
 type Failure struct {

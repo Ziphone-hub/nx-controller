@@ -111,13 +111,26 @@ func (c *Client) Close() { c.http.CloseIdleConnections() }
 
 func (c *Client) Claim(ctx context.Context) (Delivery, error) {
 	var result Delivery
-	if err := c.action(ctx, protocol.Claim, "", "", &result); err != nil {
+	if err := c.action(ctx, protocol.ChallengeRequest{Operation: protocol.Claim}, &result); err != nil {
 		return Delivery{}, err
 	}
 	if !c.validDelivery(result) {
 		return Delivery{}, ErrInvalidReply
 	}
 	return result, nil
+}
+
+// IssueLuCI submits a certificate signing request over the authenticated service link.
+func (c *Client) IssueLuCI(ctx context.Context, csrPEM string) (string, error) {
+	var result protocol.LuCICertificateResponse
+	request := protocol.ChallengeRequest{Operation: protocol.IssueLuCI, CSRPEM: csrPEM}
+	if err := c.action(ctx, request, &result); err != nil {
+		return "", err
+	}
+	if result.CertificatePEM == "" {
+		return "", ErrInvalidReply
+	}
+	return result.CertificatePEM, nil
 }
 
 func (c *Client) validDelivery(d Delivery) bool {
@@ -166,7 +179,8 @@ func (c *Client) receipt(ctx context.Context, operation, state, jobID, attempt s
 		JobID           *string    `json:"job_id"`
 		Attempt         *string    `json:"attempt"`
 	}
-	if err := c.action(ctx, operation, jobID, attempt, &result); err != nil {
+	request := protocol.ChallengeRequest{Operation: operation, JobID: jobID, Attempt: attempt}
+	if err := c.action(ctx, request, &result); err != nil {
 		return err
 	}
 	// Older controllers return just the target; the authenticated HTTPS
@@ -179,10 +193,8 @@ func (c *Client) receipt(ctx context.Context, operation, state, jobID, attempt s
 	return nil
 }
 
-func (c *Client) action(ctx context.Context, operation, jobID, attempt string, result any) error {
-	request := protocol.ChallengeRequest{
-		MAC: c.mac, PublicKey: c.public, Operation: operation, JobID: jobID, Attempt: attempt,
-	}
+func (c *Client) action(ctx context.Context, request protocol.ChallengeRequest, result any) error {
+	request.MAC, request.PublicKey = c.mac, c.public
 	if !request.Valid() {
 		return errInvalidRequest
 	}
@@ -221,7 +233,7 @@ func (c *Client) action(ctx context.Context, operation, jobID, attempt string, r
 	defer clear(proof[:])
 	return c.post(ctx, protocol.ActionPath,
 		protocol.ActionRequest{ChallengeID: challenge.ID, Proof: protocol.EncodeProof(proof)},
-		http.StatusOK, operation == protocol.Claim, result)
+		http.StatusOK, request.Operation == protocol.Claim, result)
 }
 
 func (c *Client) post(ctx context.Context, path string, request any, success int, idleAllowed bool, result any) error {

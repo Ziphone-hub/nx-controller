@@ -37,6 +37,10 @@ type limiter struct {
 }
 
 func (l *limiter) allow(remote string, now time.Time) bool {
+	return l.allowRate(remote, now, sourceBurst, sourceRefill, totalBurst, totalRefill)
+}
+
+func (l *limiter) allowRate(remote string, now time.Time, perSourceBurst, perSourceRefill, allBurst, allRefill float64) bool {
 	peer, err := netip.ParseAddrPort(remote)
 	if err != nil {
 		return false
@@ -44,7 +48,7 @@ func (l *limiter) allow(remote string, now time.Time) bool {
 	ip := peer.Addr().Unmap().WithZone("")
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.total.refill(now, totalBurst, totalRefill)
+	l.total.refill(now, allBurst, allRefill)
 	if l.total.tokens < 1 {
 		return false
 	}
@@ -63,7 +67,7 @@ func (l *limiter) allow(remote string, now time.Time) bool {
 	if !known && len(l.sources) >= maxSources {
 		return false
 	}
-	individual.refill(now, sourceBurst, sourceRefill)
+	individual.refill(now, perSourceBurst, perSourceRefill)
 	allowed := individual.tokens >= 1
 	if allowed {
 		individual.tokens--

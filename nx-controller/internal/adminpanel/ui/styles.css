@@ -163,6 +163,8 @@ select { padding-right: .4rem; }
 .resource-main { min-width: 0; display: grid; gap: .35rem; }
 .resource-main .mono { font-size: .85rem; overflow-wrap: anywhere; }
 .resource-main .muted { font-size: .85rem; }
+.registration-sections { display: grid; gap: 1rem; }
+.registration-heading { padding: .8rem 1rem 0; font-size: 1rem; }
 
 dialog { width: min(calc(100% - 1.5rem), 28rem); padding: 1.2rem; max-height: calc(100% - 1.5rem); overflow-y: auto; border: 1px solid var(--border); border-radius: .9rem; background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
 dialog::backdrop { background: rgb(8 15 30 / 62%); }
@@ -170,6 +172,13 @@ dialog form { display: grid; gap: .9rem; }
 .management-body { display: grid; gap: .85rem; }
 .management-actions { display: flex; flex-wrap: wrap; gap: .45rem; }
 .management-actions a { text-decoration: none; white-space: normal; }
+.wireguard-card, .wireguard-qr { display: grid; justify-items: start; gap: .85rem; padding: 1rem; }
+.wireguard-address { display: flex; flex-wrap: wrap; gap: .3rem .6rem; }
+.wireguard-address a, .wireguard-address code { overflow-wrap: anywhere; }
+.wireguard-address a { color: var(--accent); }
+.wireguard-routes { display: grid; gap: .35rem; }
+.wireguard-qr { width: 100%; padding: 0; }
+.wireguard-qr img { display: block; width: min(100%, 22rem); aspect-ratio: 1; background: #fff; image-rendering: pixelated; }
 .management-command { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: .35rem; }
 .management-command input { flex: 1 1 15rem; }
 .dialog-description { color: var(--muted); overflow-wrap: anywhere; }

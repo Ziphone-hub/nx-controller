@@ -1,0 +1,168 @@
+--- a/arch/arm64/boot/dts/mediatek/mt7988a-bananapi-bpi-r4-pro-8x.dts
++++ b/arch/arm64/boot/dts/mediatek/mt7988a-bananapi-bpi-r4-pro-8x.dts
+@@ -22,7 +22,6 @@
+ 	aliases {
+ 		ethernet0 = &gmac0;
+ 		serial0 = &serial0;
+-		led-failsafe = &led_err;
+ 	};
+ 
+ 	chosen {
+@@ -93,7 +92,7 @@
+ 		led_act: led-act {
+ 			label = "act";
+ 			gpios = <&pca9555 14 GPIO_ACTIVE_HIGH>;
+-			linux,default-trigger = "heartbeat";
++			default-state = "off";
+ 		};
+ 
+ 		led_err: led-err {
+@@ -201,6 +200,24 @@
+ 	pinctrl-0 = <&gbe0_led0_pins>;
+ };
+ 
++/* The remaining internal PHYs have no jack LED pins on the 8X board.
++ * Their driver selects gbe-led on every PHY, including the FPC port.
++ */
++&gsw_phy1 {
++	pinctrl-names = "gbe-led";
++	pinctrl-0 = <>;
++};
++
++&gsw_phy2 {
++	pinctrl-names = "gbe-led";
++	pinctrl-0 = <>;
++};
++
++&gsw_phy3 {
++	pinctrl-names = "gbe-led";
++	pinctrl-0 = <>;
++};
++
+ &gsw_phy0_led0 {
+ 	status = "okay";
+ 	color = <LED_COLOR_ID_YELLOW>;
+@@ -436,7 +453,6 @@
+ 			color = <LED_COLOR_ID_GREEN>;
+ 			function = LED_FUNCTION_LAN;
+ 			active-high;
+-			linux,default-trigger = "netdev";
+ 		};
+ 
+ 		combo_lan_yellow: led@1 {
+@@ -444,7 +460,6 @@
+ 			color = <LED_COLOR_ID_YELLOW>;
+ 			function = LED_FUNCTION_LAN;
+ 			active-high;
+-			linux,default-trigger = "netdev";
+ 		};
+ 	};
+ };
+@@ -459,7 +474,6 @@
+ 			color = <LED_COLOR_ID_GREEN>;
+ 			function = LED_FUNCTION_WAN;
+ 			active-high;
+-			linux,default-trigger = "netdev";
+ 		};
+ 
+ 		combo_wan_yellow: led@1 {
+@@ -467,7 +481,6 @@
+ 			color = <LED_COLOR_ID_YELLOW>;
+ 			function = LED_FUNCTION_WAN;
+ 			active-high;
+-			linux,default-trigger = "netdev";
+ 		};
+ 	};
+ };
+@@ -567,12 +580,87 @@
+ 		mdio {
+ 			#address-cells = <1>;
+ 			#size-cells = <0>;
+ 
+-			switchphy0: switchphy@0 { reg = <0>; };
+-			switchphy1: switchphy@1 { reg = <1>; };
+-			switchphy2: switchphy@2 { reg = <2>; };
+-			switchphy3: switchphy@3 { reg = <3>; };
++			switchphy0: switchphy@0 {
++				reg = <0>;
++				leds {
++					#address-cells = <1>;
++					#size-cells = <0>;
++
++					led@0 {
++						reg = <0>;
++						function = LED_FUNCTION_LAN;
++						function-enumerator = <0>;
++					};
++
++					led@1 {
++						reg = <1>;
++						function = LED_FUNCTION_LAN;
++						function-enumerator = <1>;
++					};
++				};
++			};
++
++			switchphy1: switchphy@1 {
++				reg = <1>;
++				leds {
++					#address-cells = <1>;
++					#size-cells = <0>;
++
++					led@0 {
++						reg = <0>;
++						function = LED_FUNCTION_LAN;
++						function-enumerator = <0>;
++					};
++
++					led@1 {
++						reg = <1>;
++						function = LED_FUNCTION_LAN;
++						function-enumerator = <1>;
++					};
++				};
++			};
++
++			switchphy2: switchphy@2 {
++				reg = <2>;
++				leds {
++					#address-cells = <1>;
++					#size-cells = <0>;
++
++					led@0 {
++						reg = <0>;
++						function = LED_FUNCTION_LAN;
++						function-enumerator = <0>;
++					};
++
++					led@1 {
++						reg = <1>;
++						function = LED_FUNCTION_LAN;
++						function-enumerator = <1>;
++					};
++				};
++			};
++
++			switchphy3: switchphy@3 {
++				reg = <3>;
++				leds {
++					#address-cells = <1>;
++					#size-cells = <0>;
++
++					led@0 {
++						reg = <0>;
++						function = LED_FUNCTION_LAN;
++						function-enumerator = <0>;
++					};
++
++					led@1 {
++						reg = <1>;
++						function = LED_FUNCTION_LAN;
++						function-enumerator = <1>;
++					};
++				};
++			};
+ 		};
+ 	};
+ };
+ 

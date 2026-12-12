@@ -1,0 +1,44 @@
+#!/bin/sh
+
+# Supply a single route for all enrolled devices to clients of the paired BPI.
+[ -f /usr/share/nx-controller/bpi-public-discovery.json ] || exit 0
+[ "$(uci -q get network.lan.proto)" = static ] || exit 0
+case "$(uci -q get network.lan.ipaddr)" in
+    192.168.5.1/24) ;;
+    192.168.5.1) [ "$(uci -q get network.lan.netmask)" = 255.255.255.0 ] || exit 0 ;;
+    *) exit 0 ;;
+esac
+[ "$(uci -q get dhcp.lan)" = dhcp ] || exit 0
+[ "$(uci -q get dhcp.lan.interface)" = lan ] || exit 0
+case "$(uci -q get dhcp.lan.ignore)" in 1|on|true|yes|enabled) exit 0 ;; esac
+[ "$(uci -q get dhcp.lan.dhcpv4)" != disabled ] || exit 0
+
+. /lib/functions.sh
+route_override=0
+check_route_override() {
+    case "${1%%,*}" in
+        3|121|249|option:router|option:classless-static-route|option:ms-classless-static-route)
+            route_override=1
+            ;;
+    esac
+}
+config_load dhcp || exit 1
+for option in dhcp_option dhcp_option_force; do
+    config_list_foreach lan "$option" check_route_override
+    # Also handle a single legacy scalar option.
+    config_get option_value lan "$option"
+    check_route_override "$option_value"
+done
+[ "$route_override" = 0 ] || exit 0
+pending="$(uci -q changes dhcp)" || exit 1
+[ -z "$pending" ] || exit 1
+
+# RFC 3442 clients ignore option 3 when receiving option 121. Include the
+# same default gateway in both classless options, including Windows' 249.
+routes='10.250.0.0/20,192.168.5.1,0.0.0.0/0,192.168.5.1'
+if ! uci -q add_list dhcp.lan.dhcp_option="121,$routes" ||
+   ! uci -q add_list dhcp.lan.dhcp_option="249,$routes" ||
+   ! uci -q commit dhcp; then
+    uci -q revert dhcp.lan.dhcp_option
+    exit 1
+fi

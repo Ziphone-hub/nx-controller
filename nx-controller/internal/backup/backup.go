@@ -16,10 +16,12 @@ import (
 )
 
 const (
-	databasePath = "etc/nx-controller/nx.db"
-	maxDataSize  = 256 << 20
-	maxBlobSize  = maxDataSize + (1 << 20)
-	keySize      = 32
+	databasePath       = "etc/nx-controller/nx.db"
+	enrollmentCertPath = "etc/nx-controller/enrollment.pem"
+	enrollmentKeyPath  = "etc/nx-controller/enrollment.key"
+	maxDataSize        = 256 << 20
+	maxBlobSize        = maxDataSize + (1 << 20)
+	keySize            = 32
 )
 
 var optionalPaths = [...]string{
@@ -34,6 +36,8 @@ var optionalPaths = [...]string{
 	"etc/config/nx_backup",
 	"etc/config/nx_controller",
 	"etc/config/nx_wireguard",
+	enrollmentCertPath,
+	enrollmentKeyPath,
 }
 
 // Info identifies an authenticated backup without exposing its contents.
@@ -115,6 +119,17 @@ func create(ctx context.Context, root, output, keyPath string, standby *StandbyV
 	files := map[string][]byte{databasePath: database}
 	defer clearFiles(files)
 	remaining := int64(maxDataSize - len(database))
+	phone, err := capturePhone(ctx, root, dir)
+	if err != nil {
+		return Info{}, fmt.Errorf("snapshot NX phone configuration: %w", err)
+	}
+	if len(phone) > 0 {
+		files[phonePath] = phone
+		remaining -= int64(len(phone))
+		if remaining < 0 {
+			return Info{}, errors.New("backup size limit exceeded")
+		}
+	}
 	for _, name := range optionalPaths {
 		if err := ctx.Err(); err != nil {
 			return Info{}, err
@@ -126,12 +141,18 @@ func create(ctx context.Context, root, output, keyPath string, standby *StandbyV
 		if err != nil {
 			return Info{}, fmt.Errorf("%s: %w", name, err)
 		}
-		data, err := readRegular(path, remaining, false)
+		data, err := readRegular(path, remaining, name == enrollmentKeyPath)
 		if err != nil {
 			return Info{}, fmt.Errorf("%s: %w", name, err)
 		}
 		remaining -= int64(len(data))
 		files[name] = data
+	}
+	enrollmentCert, hasEnrollmentCert := files[enrollmentCertPath]
+	enrollmentKey, hasEnrollmentKey := files[enrollmentKeyPath]
+	if hasEnrollmentCert != hasEnrollmentKey ||
+		(hasEnrollmentCert && (len(enrollmentCert) == 0 || len(enrollmentKey) == 0)) {
+		return Info{}, errors.New("backup requires a complete enrollment TLS pair when either file is present")
 	}
 	var id [16]byte
 	if _, err := rand.Read(id[:]); err != nil {

@@ -41,13 +41,26 @@ RUN_PREFIX="openwrt-${VERSION}${BUILD_FLAVOR}_"
 OUT="$OUTPUT_ROOT/$1"
 [ ! -e "$OUT" ] || { echo "ERROR: output folder already exists: $OUT" >&2; exit 1; }
 PACKAGE_FILE="$ROOT/packages.txt"
-OVERLAY_UCI="$ROOT/overlay/etc/uci-defaults/99-netis-nx31-firstboot"
 CHECK_CONFIG="$ROOT/check-config.sh"
 source "$ROOT/stage-overlay.sh"
 
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
+read_netis_wifi_seed
 mkdir -p "$WORK" "$OUT"
+private_wifi_work=
+cleanup_wifi_work() {
+    case "$private_wifi_work" in
+        "$ROOT"/work/.private-wifi.??????????) rm -rf -- "$private_wifi_work" ;;
+    esac
+}
+if [ -n "$WIFI_FLAVOR" ]; then
+    private_wifi_work="$(mktemp -d "$WORK/.private-wifi.XXXXXXXXXX")"
+    trap cleanup_wifi_work EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    WORK="$private_wifi_work"
+fi
 printf 'Build output directory: %s\\n' "$OUT"
 [ -x "$CHECK_CONFIG" ] || fail "missing executable validator: $CHECK_CONFIG"
 printf '\nRunning local package/UCI validation before downloading ImageBuilder...\n'
@@ -114,7 +127,11 @@ APK_REFRESH_ROOT=
 cleanup() {
     rm -rf -- "$FIRMWARE_OVERLAY"
     if [ -n "$APK_REFRESH_ROOT" ]; then rm -rf -- "$APK_REFRESH_ROOT"; fi
-    bash "$ROOT/patch-imagebuilder-dtb.sh" "$IB" restore
+    if [ -n "$private_wifi_work" ]; then
+        cleanup_wifi_work
+    else
+        bash "$ROOT/patch-imagebuilder-dtb.sh" "$IB" restore
+    fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -216,35 +233,6 @@ if [ "$NEEDS_PODKOP" -eq 1 ] && [ -n "$ENGINE_PACKAGE_NAME" ]; then
         "$WORK/local-apks/$PODKOP_PKG_ASSET" "$PODKOP_MANAGER"
 fi
 
-printf '\nChecking first-boot configuration against the Netis NX31 profile...\n'
-[ -s "$OVERLAY_UCI" ] || fail "UCI overlay is missing: $OVERLAY_UCI"
-for expected in \
-	"list ports 'lan1'" \
-	"list ports 'lan2'" \
-	"list ports 'lan3'" \
-	"option device 'eth1'" \
-	"list ipaddr '192.168.11.1/24'" \
-	"option start '100'" \
-	"option limit '150'" \
-	"option leasetime '12h'" \
-	"option ssid 'Netis'" \
-	"option disabled '1'" \
-	"option country 'PA'" \
-	"option band '2g'" \
-	"option band '5g'" \
-	"option channel '1'" \
-	"option htmode 'HE20'" \
-	"option channel '36'" \
-	"option htmode 'HE80'" \
-	"uci -q set 'system.@system[0].zonename=Europe/Moscow'" \
-	"uci -q set 'system.@system[0].timezone=MSK-3'" \
-	"uci -q set 'luci.main.lang=ru'" \
-	"uci -q set 'firewall.@defaults[0].flow_offloading=0'" \
-	"uci -q set 'firewall.@defaults[0].flow_offloading_hw=0'"; do
-	grep -Fq -- "$expected" "$OVERLAY_UCI" || fail "UCI overlay is missing expected setting: $expected"
-done
-printf 'Verified LAN/WAN, DHCP/Wi-Fi identity, radio bands, timezone, and flow-offload settings.\n'
-
 # The local packages directory is indexed by ImageBuilder itself at image build time.
 # Package metadata provides the sing-box capability through podkop-engine.
 printf 'Loaded %s explicit package/exclusion entries from packages.txt.\n' "$(printf '%s\n' "$PACKAGES" | awk '{print NF}')"
@@ -300,6 +288,10 @@ make -C "$IB" -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)" image \
 	FILES="$FIRMWARE_OVERLAY" \
 	BIN_DIR="$OUT"
 rm -f "$BACKUP_IN_IMAGE"
+IMAGE_ROOTS=("$IB"/build_dir/target-*/"root-$TARGET")
+[ "${#IMAGE_ROOTS[@]}" -eq 1 ] && [ -d "${IMAGE_ROOTS[0]}" ] ||
+    fail 'expected one assembled ImageBuilder root filesystem.'
+verify_netis_wifi_seed "${IMAGE_ROOTS[0]}"
 
 IMAGES=("$OUT/"*"$PROFILE"*squashfs-sysupgrade.itb)
 [ "${#IMAGES[@]}" -eq 1 ] && [ -s "${IMAGES[0]}" ] ||
@@ -313,10 +305,11 @@ python3 "$ROOT/verify-imagebuilder-packages.py" "$OUT/packages-preflight.manifes
     --resolved-manifest "$PLAN_MANIFEST" \
     | tee "$OUT/critical-package-versions.txt"
 
-FINAL="$OUT/netis-nx31-openwrt-${VERSION}-podkop-amneziawg${BUILD_FLAVOR}-squashfs-sysupgrade.itb"
+FINAL="$OUT/netis-nx31-openwrt-${VERSION}-podkop-amneziawg${BUILD_FLAVOR}${WIFI_FLAVOR}-squashfs-sysupgrade.itb"
 # Save the final package list and build metadata before organizing the output.
 {
     printf '# Mode: ImageBuilder / OpenWrt %s / Netis NX31\n' "$VERSION"
+    if [ -n "$WIFI_FLAVOR" ]; then printf '# Embedded Wi-Fi credential: private\n'; fi
     printf '# Requested selectors. The firmware .manifest lists the installed packages and versions.\n'
     printf '%s\n' "$SELECTION"
 } > "$OUT/packages-selected.txt"

@@ -1,0 +1,8 @@
+#!/bin/sh /etc/rc.common
+
+START=91
+
+start() {
+    [ "$(uci -q get nx_backup.main.restore_on_boot)" = 1 ] || return 0
+    /usr/sbin/nx-ssd-recover boot 2>&1 | logger -t nx-ssd-recover
+}

@@ -27,10 +27,11 @@ const (
 )
 
 type RegistrationResult struct {
-	Status    string     `json:"status"`
-	Address   string     `json:"address,omitempty"`
-	RequestID string     `json:"request_id,omitempty"`
-	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	Status        string     `json:"status"`
+	Address       string     `json:"address,omitempty"`
+	RequestID     string     `json:"request_id,omitempty"`
+	ExpiresAt     *time.Time `json:"expires_at,omitempty"`
+	DiscoveryCode string     `json:"verification_code,omitempty"`
 }
 
 type PendingRegistration struct {

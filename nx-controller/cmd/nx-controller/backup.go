@@ -15,6 +15,17 @@ func runBackup(ctx context.Context, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	e := json.NewEncoder(out)
+	if command == "restore-phone-network" {
+		member := flags.String("file", "", "staged authenticated phone network member")
+		apply := flags.Bool("apply", false, "commit missing NX-owned phone sections")
+		if err := flags.Parse(args[1:]); err != nil {
+			return err
+		}
+		if flags.NArg() != 0 || *member == "" {
+			return errors.New("supply the staged phone network member with -file")
+		}
+		return backup.RestorePhone(ctx, *member, *apply)
+	}
 
 	if command == "backup-key" {
 		output := flags.String("output", "", "new private backup key file")

@@ -2,25 +2,31 @@
 set -eu
 
 BACKUP_ARCHIVE="/etc/openwrt-builder/backup-OpenWrt.tar.gz"
+. /usr/lib/openwrt-builder/restored-configs.sh
+restored_configs=''
+restore_mode=none
 
 # Preinit has already restored a kept sysupgrade archive. OpenWrt leaves
 # it in place until the done service runs after all UCI defaults.
 if [ -s /sysupgrade.tgz ] || [ -s /tmp/sysupgrade.tar ]; then
+    restore_mode=sysupgrade
     rm -f "$BACKUP_ARCHIVE"
-    exit 0
-fi
-
-# Restore a selected backup before applying the IPv4-only profile.
-RESTORE_USER_BACKUP=0
-if [ -s "$BACKUP_ARCHIVE" ]; then
-    echo "Restoring user OpenWrt backup; profile defaults will be skipped"
+    restored_configs=$(netis_kept_configs) || {
+        logger -t netis-firstboot 'Cannot list sysupgrade archive; preserving restored configuration'
+        exit 0
+    }
+elif [ -s "$BACKUP_ARCHIVE" ]; then
+    restore_mode=embedded
+    restored_configs=$(netis_archive_configs -tzf "$BACKUP_ARCHIVE") || exit 1
     tar -xzf "$BACKUP_ARCHIVE" -C /
+    if netis_restored wireless; then
+        touch /var/run/netis-nx31-restored-wireless
+    fi
     rm -f "$BACKUP_ARCHIVE"
     rmdir /etc/openwrt-builder 2>/dev/null || true
-    RESTORE_USER_BACKUP=1
 fi
 
-if [ "$RESTORE_USER_BACKUP" -eq 0 ]; then
+if ! netis_restored network; then
 cat > /etc/config/network <<'EOF_NETWORK'
 config interface 'loopback'
 	option device 'lo'
@@ -52,7 +58,9 @@ EOF_NETWORK
 uci -q set 'network.wan.sendclientid=auto'
 uci -q set 'network.wan.metric=10'
 uci -q set 'network.wan.multipath=off'
+fi
 
+if ! netis_restored dhcp; then
 cat > /etc/config/dhcp <<'EOF_DHCP'
 config dnsmasq
 	option domainneeded '1'
@@ -95,73 +103,26 @@ config odhcpd 'odhcpd'
 	option loglevel '4'
 	option piofolder '/tmp/odhcpd-piofolder'
 EOF_DHCP
+fi
 
-cat > /etc/config/wireless <<'EOF_WIRELESS'
-config wifi-device 'radio0'
-	option type 'mac80211'
-	option path 'platform/soc/18000000.wifi'
-	option band '2g'
-	option channel '1'
-	option htmode 'HE20'
-	option country 'PA'
-	option cell_density '0'
-	option disabled '1'
-
-config wifi-iface 'default_radio0'
-	option device 'radio0'
-	option network 'lan'
-	option mode 'ap'
-	option ssid 'Netis'
-	option encryption 'psk2'
-	option ieee80211r '1'
-	option ft_over_ds '0'
-	option ft_psk_generate_local '0'
-	option pmk_r1_push '1'
-	option ieee80211k '1'
-	option bss_transition '1'
-
-config wifi-device 'radio1'
-	option type 'mac80211'
-	option path 'platform/soc/18000000.wifi+1'
-	option band '5g'
-	option channel '36'
-	option htmode 'HE80'
-	option country 'PA'
-	option cell_density '0'
-	option disabled '1'
-
-config wifi-iface 'default_radio1'
-	option device 'radio1'
-	option network 'lan'
-	option mode 'ap'
-	option ssid 'Netis'
-	option encryption 'psk2'
-	option ieee80211r '1'
-	option ft_over_ds '0'
-	option ft_psk_generate_local '0'
-	option pmk_r1_push '1'
-	option ieee80211k '1'
-	option bss_transition '1'
-EOF_WIRELESS
-
-if uci -q get 'firewall.@defaults[0]' >/dev/null; then
+if ! netis_restored firewall && uci -q get 'firewall.@defaults[0]' >/dev/null; then
     uci -q set 'firewall.@defaults[0].flow_offloading=0'
     uci -q set 'firewall.@defaults[0].flow_offloading_hw=0'
     uci commit firewall
 fi
 
-uci -q set 'system.@system[0].zonename=Europe/Moscow'
-uci -q set 'system.@system[0].timezone=MSK-3'
-uci commit system
-
-if uci -q get 'luci.main' >/dev/null; then
+if ! netis_restored luci && uci -q get 'luci.main' >/dev/null; then
     uci -q set 'luci.main.lang=ru'
     uci commit luci
 fi
 
-if [ -x /etc/init.d/podkop ]; then
+if [ "$restore_mode" = none ] && [ -x /etc/init.d/podkop ]; then
 	/etc/init.d/podkop enable
 fi
+
+if ! netis_restored system; then
+uci -q set 'system.@system[0].zonename=Europe/Moscow'
+uci -q set 'system.@system[0].timezone=MSK-3'
 
 uci add system led
 uci set system.@led[-1].sysfs='blue:wan'
@@ -192,6 +153,7 @@ uci commit system
 fi
 
 # Force the profile on every configured device, including restored bridges.
+if [ "$restore_mode" != sysupgrade ] || ! netis_restored network; then
 network_config="$(uci -q show network)"
 device_sections="$(printf '%s\n' "$network_config" | sed -n 's/^\(network\.[^=]*\)=device$/\1/p')"
 configured_devices=' '
@@ -223,8 +185,9 @@ for globals in $(printf '%s\n' "$network_config" | sed -n 's/^\(network\.[^=]*\)
     uci -q delete "$globals.ula_prefix" || true
 done
 uci commit network
+fi
 
-if [ -f /etc/config/dhcp ]; then
+if [ -f /etc/config/dhcp ] && { [ "$restore_mode" != sysupgrade ] || ! netis_restored dhcp; }; then
     dhcp_config="$(uci -q show dhcp)"
     for section in $(printf '%s\n' "$dhcp_config" | sed -n 's/^\(dhcp\.[^=]*\)=dhcp$/\1/p'); do
         uci set "$section.dhcpv6=disabled"

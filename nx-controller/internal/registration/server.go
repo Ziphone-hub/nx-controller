@@ -29,20 +29,51 @@ type challenge struct {
 	mac, publicKey       string
 	expectedProof, token [32]byte
 	expiresAt            time.Time
+	discovery            bool
 }
 
 type handler struct {
-	store       *registry.Store
-	now         func() time.Time
-	limit       limiter
-	mu          sync.Mutex
-	challenges  map[[32]byte]challenge
-	nextCleanup time.Time
-	routes      *http.ServeMux
+	store           *registry.Store
+	inviteOnly      bool
+	now             func() time.Time
+	limit           limiter
+	discoveryIntake limiter
+	mu              sync.Mutex
+	challenges      map[[32]byte]challenge
+	nextCleanup     time.Time
+	routes          *http.ServeMux
 }
 
 func New(store *registry.Store) http.Handler {
 	return newHandler(store, time.Now)
+}
+
+// NewEnrollment exposes only per-device invites and their receipts. The
+// ordinary shared LAN registration token has no access to this listener.
+func NewEnrollment(store *registry.Store) http.Handler {
+	return newEnrollmentHandler(store)
+}
+
+func newEnrollmentHandler(store *registry.Store) *handler {
+	h := newHandler(store, time.Now)
+	h.inviteOnly = true
+	return h
+}
+
+// NewEnrollmentWithDiscovery exposes a public intake for requests requiring
+// operator approval. Only polling uses a bearer credential on these routes.
+func NewEnrollmentWithDiscovery(store *registry.Store) http.Handler {
+	h := newEnrollmentHandler(store)
+	h.routes.HandleFunc("POST "+regprotocol.DiscoveryChallengePath, func(w http.ResponseWriter, r *http.Request) {
+		h.issueChallenge(w, r, true)
+	})
+	h.routes.HandleFunc("POST "+regprotocol.DiscoveryPath, func(w http.ResponseWriter, r *http.Request) {
+		h.register(w, r, true)
+	})
+	h.routes.HandleFunc("GET "+regprotocol.DiscoveryStatusPath, func(w http.ResponseWriter, r *http.Request) {
+		h.status(w, r, true)
+	})
+	return h
 }
 
 func newHandler(store *registry.Store, now func() time.Time) *handler {
@@ -50,9 +81,15 @@ func newHandler(store *registry.Store, now func() time.Time) *handler {
 		store: store, now: now, challenges: make(map[[32]byte]challenge),
 		routes: http.NewServeMux(),
 	}
-	h.routes.HandleFunc("POST "+regprotocol.ChallengePath, h.issueChallenge)
-	h.routes.HandleFunc("POST "+regprotocol.RegisterPath, h.register)
-	h.routes.HandleFunc("GET "+regprotocol.StatusPath, h.status)
+	h.routes.HandleFunc("POST "+regprotocol.ChallengePath, func(w http.ResponseWriter, r *http.Request) {
+		h.issueChallenge(w, r, false)
+	})
+	h.routes.HandleFunc("POST "+regprotocol.RegisterPath, func(w http.ResponseWriter, r *http.Request) {
+		h.register(w, r, false)
+	})
+	h.routes.HandleFunc("GET "+regprotocol.StatusPath, func(w http.ResponseWriter, r *http.Request) {
+		h.status(w, r, false)
+	})
 	return h
 }
 
@@ -71,13 +108,35 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.routes.ServeHTTP(w, r)
 }
 
-func (h *handler) issueChallenge(w http.ResponseWriter, r *http.Request) {
+func (h *handler) registrationToken(w http.ResponseWriter, r *http.Request, discovery bool) ([32]byte, bool) {
+	if discovery {
+		if len(r.Header.Values("Authorization")) != 0 {
+			failure(w, http.StatusBadRequest, "unexpected_credentials")
+			return [32]byte{}, false
+		}
+		if !h.discoveryIntake.allowRate(r.RemoteAddr, h.now(), 12, 1, 96, 8) {
+			w.Header().Set("Retry-After", "1")
+			failure(w, http.StatusTooManyRequests, "rate_limited")
+			return [32]byte{}, false
+		}
+		return [32]byte{}, true
+	}
 	token, ok := readBearer(w, r)
 	if !ok {
-		return
+		return token, false
 	}
-	if err := h.store.AuthorizeRegistration(r.Context(), token); err != nil {
-		storeFailure(w, err)
+	if !h.inviteOnly {
+		if err := h.store.AuthorizeRegistration(r.Context(), token); err != nil {
+			storeFailure(w, err)
+			return token, false
+		}
+	}
+	return token, true
+}
+
+func (h *handler) issueChallenge(w http.ResponseWriter, r *http.Request, discovery bool) {
+	token, ok := h.registrationToken(w, r, discovery)
+	if !ok {
 		return
 	}
 	var request regprotocol.ChallengeRequest
@@ -93,6 +152,12 @@ func (h *handler) issueChallenge(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		failure(w, http.StatusBadRequest, "invalid_public_key")
 		return
+	}
+	if h.inviteOnly && !discovery {
+		if err := h.store.AuthorizeEnrollment(r.Context(), mac, request.PublicKey, token, h.now()); err != nil {
+			storeFailure(w, err)
+			return
+		}
 	}
 	privateKey, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
@@ -118,7 +183,7 @@ func (h *handler) issueChallenge(w http.ResponseWriter, r *http.Request) {
 		failure(w, http.StatusInternalServerError, "internal_error")
 		return
 	}
-	if !h.saveChallenge(id, token, mac, request.PublicKey, expected) {
+	if !h.saveChallenge(id, token, mac, request.PublicKey, expected, discovery) {
 		w.Header().Set("Retry-After", "60")
 		failure(w, http.StatusServiceUnavailable, "challenge_capacity")
 		return
@@ -126,7 +191,7 @@ func (h *handler) issueChallenge(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, message)
 }
 
-func (h *handler) saveChallenge(id, token [32]byte, mac, publicKey string, expected [32]byte) bool {
+func (h *handler) saveChallenge(id, token [32]byte, mac, publicKey string, expected [32]byte, discovery bool) bool {
 	now := h.now()
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -141,28 +206,24 @@ func (h *handler) saveChallenge(id, token [32]byte, mac, publicKey string, expec
 	if _, exists := h.challenges[id]; exists || len(h.challenges) >= maxChallenges {
 		return false
 	}
-	h.challenges[id] = challenge{mac, publicKey, expected, token, now.Add(challengeTTL)}
+	h.challenges[id] = challenge{mac, publicKey, expected, token, now.Add(challengeTTL), discovery}
 	return true
 }
 
-func (h *handler) claimChallenge(id, token [32]byte) (challenge, bool) {
+func (h *handler) claimChallenge(id, token [32]byte, discovery bool) (challenge, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	saved, ok := h.challenges[id]
-	if !ok || !hmac.Equal(saved.token[:], token[:]) {
+	if !ok || saved.discovery != discovery || !hmac.Equal(saved.token[:], token[:]) {
 		return challenge{}, false
 	}
 	delete(h.challenges, id)
 	return saved, h.now().Before(saved.expiresAt)
 }
 
-func (h *handler) register(w http.ResponseWriter, r *http.Request) {
-	token, ok := readBearer(w, r)
+func (h *handler) register(w http.ResponseWriter, r *http.Request, discovery bool) {
+	token, ok := h.registrationToken(w, r, discovery)
 	if !ok {
-		return
-	}
-	if err := h.store.AuthorizeRegistration(r.Context(), token); err != nil {
-		storeFailure(w, err)
 		return
 	}
 	var request regprotocol.CompleteRequest
@@ -176,7 +237,7 @@ func (h *handler) register(w http.ResponseWriter, r *http.Request) {
 		failure(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
-	saved, ok := h.claimChallenge(id, token)
+	saved, ok := h.claimChallenge(id, token, discovery)
 	if !ok {
 		failure(w, http.StatusConflict, "challenge_unavailable")
 		return
@@ -185,7 +246,15 @@ func (h *handler) register(w http.ResponseWriter, r *http.Request) {
 		failure(w, http.StatusForbidden, "invalid_proof")
 		return
 	}
-	result, err := h.store.SubmitRegistration(r.Context(), saved.mac, saved.publicKey, token, sha256.Sum256(poll[:]), h.now())
+	var result registry.RegistrationResult
+	var err error
+	if discovery {
+		result, err = h.store.SubmitDiscovery(r.Context(), saved.mac, saved.publicKey, sha256.Sum256(poll[:]), h.now())
+	} else if h.inviteOnly {
+		result, err = h.store.SubmitEnrollment(r.Context(), saved.mac, saved.publicKey, token, sha256.Sum256(poll[:]), h.now())
+	} else {
+		result, err = h.store.SubmitRegistration(r.Context(), saved.mac, saved.publicKey, token, sha256.Sum256(poll[:]), h.now())
+	}
 	if err != nil {
 		storeFailure(w, err)
 		return
@@ -193,12 +262,20 @@ func (h *handler) register(w http.ResponseWriter, r *http.Request) {
 	writeResult(w, result)
 }
 
-func (h *handler) status(w http.ResponseWriter, r *http.Request) {
+func (h *handler) status(w http.ResponseWriter, r *http.Request, discovery bool) {
 	poll, ok := readBearer(w, r)
 	if !ok {
 		return
 	}
-	result, err := h.store.RegistrationStatus(r.Context(), poll, h.now())
+	var result registry.RegistrationResult
+	var err error
+	if discovery {
+		result, err = h.store.DiscoveryStatus(r.Context(), poll, h.now())
+	} else if h.inviteOnly {
+		result, err = h.store.EnrollmentStatus(r.Context(), poll, h.now())
+	} else {
+		result, err = h.store.RegistrationStatus(r.Context(), poll, h.now())
+	}
 	if err != nil {
 		storeFailure(w, err)
 		return
@@ -256,6 +333,8 @@ func storeFailure(w http.ResponseWriter, err error) {
 		failure(w, http.StatusBadRequest, "invalid_identity")
 	case errors.Is(err, registry.ErrKeyInUse):
 		failure(w, http.StatusConflict, "key_in_use")
+	case errors.Is(err, registry.ErrAlreadyEnrolled):
+		failure(w, http.StatusConflict, "already_enrolled")
 	case errors.Is(err, registry.ErrPollSecretInUse):
 		failure(w, http.StatusConflict, "poll_secret_in_use")
 	case errors.Is(err, registry.ErrCapacity), errors.Is(err, registry.ErrPendingCapacity):

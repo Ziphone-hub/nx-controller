@@ -1,0 +1,128 @@
+#!/bin/sh
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+umask 077
+
+directory=/var/run/nx-controller-enrollment
+active=$directory/wan.nft
+label='nx-controller enrollment'
+next=
+previous=
+pending=0
+
+fail() {
+    printf 'nx-controller enrollment firewall: %s\n' "$1" >&2
+    exit 1
+}
+
+valid_pid() {
+    case "$1" in ''|0*|*[!0-9]*) return 1 ;; esac
+    [ "${#1}" -le 10 ]
+}
+
+wan_address() {
+    case "$1" in ''|lo|nxsvc|br-lan|lan|[!A-Za-z0-9_]*|*[!A-Za-z0-9_.-]*) return 1 ;; esac
+    [ "${#1}" -le 15 ] &&
+        printf '%s\n' "$2" | LC_ALL=C grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || return 1
+    [ "$(fw4 zone wan "$1" 2>/dev/null)" = "$1" ] &&
+        [ "$(fw4 zone lan "$1" 2>/dev/null)" != "$1" ] &&
+        ip -4 -o address show dev "$1" scope global | awk -v address="$2" '
+            { split($4, value, "/"); if (value[1] == address) found = 1 }
+            END { exit !found }
+        '
+}
+
+verify_live() {
+    nft -n list chain inet fw4 input 2>/dev/null | grep -Fq "comment \"$label $1\""
+}
+
+reload() {
+    fw4 -q check && fw4 reload >/dev/null 2>&1
+}
+
+cleanup() {
+    if [ "$pending" = 1 ]; then
+        if [ -n "$previous" ]; then
+            mv "$previous" "$active" || return 1
+        else
+            rm -f -- "$active" || return 1
+        fi
+        reload || printf 'nx-controller enrollment firewall: could not reload previous rules\n' >&2
+    fi
+    [ -z "$next" ] || rm -f -- "$next"
+    [ -z "$previous" ] || rm -f -- "$previous"
+}
+
+remove_live_rule() {
+    local handles handle
+    # Remove only our uniquely tagged rule if an unrelated fw4 issue prevents
+    # a reload. The runtime include was already removed.
+    handles="$(nft -a -n list chain inet fw4 input 2>/dev/null |
+        awk -v label="comment \"$label $1\"" '
+            index($0, label) && $(NF-1) == "handle" && $NF ~ /^[0-9]+$/ { print $NF }
+        ')"
+    for handle in $handles; do
+        nft delete rule inet fw4 input handle "$handle" || return 1
+    done
+    ! verify_live "$1"
+}
+
+mode=${1:-}
+case "$mode" in
+    allow)
+        [ "$#" -eq 4 ] && valid_pid "$4" && kill -0 "$4" 2>/dev/null &&
+            wan_address "$2" "$3" || fail 'expected a live service with an IPv4 address in the WAN zone'
+        [ -d "$directory" ] || mkdir -m 700 -- "$directory" 2>/dev/null ||
+            [ -d "$directory" ] || fail 'could not create the runtime directory'
+        ;;
+    remove)
+        [ "$#" -eq 1 ] || { [ "$#" -eq 2 ] && valid_pid "$2"; } || fail 'expected remove [PID]'
+        [ -e "$directory" ] || [ -L "$directory" ] || exit 0
+        ;;
+    *) fail 'expected allow DEVICE IPv4 PID or remove [PID]' ;;
+esac
+[ "$(id -u)" = 0 ] && [ ! -L "$directory" ] && [ -d "$directory" ] &&
+    [ "$(stat -c '%u:%a' "$directory")" = 0:700 ] || fail 'invalid runtime directory'
+exec 9<"$directory" || fail 'could not open the runtime directory'
+flock -w 20 -x 9 || fail 'could not lock the runtime directory'
+
+owner=
+if [ -e "$active" ] || [ -L "$active" ]; then
+    [ ! -L "$active" ] && [ -f "$active" ] &&
+        [ "$(stat -c '%u:%a' "$active")" = 0:600 ] || fail 'invalid runtime rule'
+    owner="$(sed -n '1s/^# owner //p' "$active")"
+    valid_pid "$owner" || fail 'invalid owner of the runtime rule'
+fi
+
+if [ "$mode" = remove ]; then
+    [ -n "$owner" ] && { [ "$#" -eq 1 ] || [ "$owner" = "$2" ]; } || exit 0
+    rm -- "$active" || fail 'could not remove the runtime rule'
+    if verify_live "$owner"; then
+        if ! reload || verify_live "$owner"; then
+            remove_live_rule "$owner" || fail 'could not remove the live WAN rule'
+        fi
+    fi
+    exit 0
+fi
+
+device=$2
+address=$3
+new_owner=$4
+nft -n list chain inet fw4 input >/dev/null 2>&1 || fail 'firewall4 is inactive'
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+next="$(mktemp "$directory/.next.XXXXXX")" || fail 'could not stage the WAN rule'
+printf '# owner %s\niifname "%s" ip daddr %s tcp dport 8446 ct state { new, established } counter accept comment "%s %s"\n' \
+    "$new_owner" "$device" "$address" "$label" "$new_owner" >"$next" || fail 'could not write the WAN rule'
+if [ -n "$owner" ]; then
+    if cmp -s "$next" "$active" && verify_live "$new_owner"; then
+        exit 0
+    fi
+    previous="$(mktemp "$directory/.previous.XXXXXX")" || fail 'could not save the previous rule'
+    cp "$active" "$previous" || fail 'could not copy the previous rule'
+fi
+mv "$next" "$active" || fail 'could not publish the WAN rule'
+pending=1
+reload && verify_live "$new_owner" || fail 'could not verify the WAN rule'
+pending=0

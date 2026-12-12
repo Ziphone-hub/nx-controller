@@ -1,0 +1,98 @@
+#!/bin/sh
+set +x
+set -eu
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+umask 077
+
+config_dir=/etc/config
+wireless="$config_dir/wireless"
+random_source=/proc/sys/kernel/random/uuid
+wifi_psk_file=/etc/openwrt-builder/wifi-psk
+
+private_snapshot_source() {
+    [ -f "$wireless" ] && [ ! -L "$wireless" ] &&
+        [ "$(stat -c '%u' "$wireless")" = 0 ]
+}
+
+factory_profile() {
+    local ap_names device iface field expected
+    ap_names=$("$@" show wireless | sed -n 's/^wireless\.\([^=]*\)=wifi-iface$/\1/p' | LC_ALL=C sort)
+    [ "$ap_names" = "$(printf '%s\n' default_radio0 default_radio1)" ] || return 1
+
+    for device in radio0 radio1; do
+        [ "$("$@" get "wireless.$device")" = wifi-device ] || return 1
+        [ "$("$@" get "wireless.$device.disabled")" = 1 ] || return 1
+        iface="wireless.default_$device"
+        for field in "device=$device" network=lan mode=ap encryption=psk2 ssid=Netis; do
+            expected=${field#*=}
+            [ "$("$@" get "$iface.${field%%=*}")" = "$expected" ] || return 1
+        done
+        [ -z "$("$@" get "$iface.key" || true)" ] || return 1
+    done
+}
+
+random_hex() {
+    local value
+    value=$(tr -d '-' < "$random_source") || return 1
+    [ "${#value}" -eq 32 ] || return 1
+    case "$value" in *[!0-9a-f]*) return 1 ;; esac
+    printf '%s' "$value"
+}
+
+initial_psk() {
+    local size value
+    if [ ! -e "$wifi_psk_file" ] && [ ! -L "$wifi_psk_file" ]; then
+        random_hex
+        return
+    fi
+    [ -f "$wifi_psk_file" ] && [ ! -L "$wifi_psk_file" ] &&
+        [ "$(stat -c '%u:%a' "$wifi_psk_file")" = 0:600 ] || return 1
+    size=$(wc -c <"$wifi_psk_file") || return 1
+    { [ "$size" = 64 ] || [ "$size" = 65 ]; } &&
+        LC_ALL=C grep -xEq '[0-9a-f]{64}' "$wifi_psk_file" || return 1
+    [ "$(LC_ALL=C tr -d '0123456789abcdef\n' <"$wifi_psk_file" | wc -c)" -eq 0 ] || return 1
+    value=$(cat -- "$wifi_psk_file") || return 1
+    [ "${#value}" -eq 64 ] || return 1
+    printf '%s' "$value"
+}
+
+[ "$(id -u)" = 0 ] || exit 1
+private_snapshot_source || exit 0
+exec 9< "$config_dir"
+flock -n -x 9 || exit 0
+pending=$(uci -q changes wireless) || exit 1
+[ -z "$pending" ] || exit 0
+factory_profile uci -q || exit 0
+
+work=$(mktemp -d "$config_dir/.nx-wifi.XXXXXX") || exit 1
+trap 'rm -f -- "$work/wireless" "$work/original" "$work/delta/wireless"; rmdir -- "$work/delta" "$work" 2>/dev/null || true' EXIT
+trap 'exit 1' HUP INT TERM
+mkdir -m 700 "$work/delta"
+cp -- "$wireless" "$work/original"
+cp -- "$work/original" "$work/wireless"
+set -- uci -q -c "$work" -C "$work" -t "$work/delta"
+factory_profile "$@" || exit 0
+
+psk=$(initial_psk) || exit 1
+"$@" batch >/dev/null 2>&1 <<EOF
+set wireless.radio0.disabled='0'
+set wireless.radio1.disabled='0'
+set wireless.default_radio0.key='$psk'
+set wireless.default_radio1.key='$psk'
+commit wireless
+EOF
+
+for device in radio0 radio1; do
+    [ "$("$@" get "wireless.$device.disabled")" = 0 ] &&
+        [ "$("$@" get "wireless.default_$device.ssid")" = Netis ] &&
+        [ "$("$@" get "wireless.default_$device.key")" = "$psk" ] || exit 1
+done
+staged_delta=$("$@" changes wireless) || exit 1
+[ -z "$staged_delta" ] || exit 1
+chmod 0600 "$work/wireless"
+
+pending=$(uci -q changes wireless) || exit 1
+[ -z "$pending" ] && private_snapshot_source && cmp -s "$wireless" "$work/original" || exit 0
+mv -f -- "$work/wireless" "$wireless"

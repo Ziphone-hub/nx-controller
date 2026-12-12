@@ -1,0 +1,48 @@
+#!/bin/sh
+
+mac='@NX_BPI_WAN_MAC@'
+[ -n "$mac" ] || exit 0
+[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = 'bananapi,bpi-r4-pro-8x' ] || exit 0
+
+. /lib/functions.sh
+config_load network || exit 1
+config_get wan_device wan device
+[ -n "$wan_device" ] || config_get wan_device wan ifname
+[ "$wan_device" = eth1 ] || exit 0
+
+pending="$(uci -q changes network)" || exit 1
+[ -z "$pending" ] || exit 1
+
+eth1_sections=
+collect_eth1_sections() {
+    local device_name
+    config_get device_name "$1" name
+    [ "$device_name" != eth1 ] || eth1_sections="$eth1_sections $1"
+}
+config_foreach collect_eth1_sections device
+
+apply_wan_mac() {
+    local section path changes
+
+    if [ -z "$eth1_sections" ]; then
+        section="$(uci -q add network device)" || return 1
+        uci -q set "network.$section.name=eth1" || return 1
+        eth1_sections="$section"
+    fi
+    # netifd uses the MAC of the explicitly configured physical device.
+    # Normalize a retained legacy WAN override on the same port as well.
+    if uci -q get network.wan.macaddr >/dev/null; then
+        eth1_sections="$eth1_sections wan"
+    fi
+    for section in $eth1_sections; do
+        path="network.$section.macaddr"
+        [ "$(uci -q get "$path")" = "$mac" ] || uci -q set "$path=$mac" || return 1
+    done
+    changes="$(uci -q changes network)" || return 1
+    [ -z "$changes" ] || uci -q commit network
+}
+
+if ! apply_wan_mac; then
+    uci -q revert network
+    exit 1
+fi

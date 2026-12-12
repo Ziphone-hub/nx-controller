@@ -3,9 +3,10 @@ package registry
 import "context"
 
 type WireGuardPeer struct {
-	Address   string
-	PublicKey string
-	Blocked   bool
+	Address            string
+	PublicKey          string
+	Blocked            bool
+	PreviousPublicKeys []string
 }
 
 // WireGuardPeers returns the current peers in address order. Blocked devices

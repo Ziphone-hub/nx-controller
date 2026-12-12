@@ -24,6 +24,8 @@ AWG = "2Grey/awg-openwrt"
 ARCH = "aarch64_cortex-a53"
 PODKOP_PACKAGES = {"podkop", "luci-app-podkop", "luci-i18n-podkop-ru"}
 ENGINE_PACKAGES = {"podkop-engine", "podkop-engine-full"}
+# Last full release verified with the pinned ARM64 musl Cronet source build.
+REVIEWED_FULL_ENGINE = "v1.14.6-r30"
 AWG_PACKAGES = {
     "amneziawg-tools", "kmod-amneziawg", "luci-proto-amneziawg",
     "luci-app-amneziawg", "luci-i18n-amneziawg-ru",
@@ -138,7 +140,7 @@ def published_awg_source(version, published, *, require_workflow=False):
             if re.fullmatch(rf"https://github\.com/{AWG}/actions/runs/[0-9]+", run.get("html_url", ""))
         ]
         if len({run["head_sha"] for run in matching}) != 1:
-            raise ValueError(
+            raise MissingReleaseAsset(
                 f"AmneziaWG {version}: the stable release APK publication does not identify "
                 "one verified source commit via a successful workflow; a publication-time "
                 "guess is disabled for the NX Controller source profile"
@@ -204,13 +206,26 @@ def engine_selection(selectors, use_podkop):
     return None
 
 
+def resolve_engine(package, *, strict_source):
+    if not strict_source or package != "podkop-engine-full":
+        return newest_release(ENGINE, lambda release: engine_release(release, package))
+    latest = request_json(f"{ENGINE}/releases/latest")
+    if latest.get("tag_name") == REVIEWED_FULL_ENGINE:
+        return engine_release(latest, package)
+    print(f"Using reviewed {package} {REVIEWED_FULL_ENGINE} for the current Cronet source pin; "
+          f"upstream latest is {latest.get('tag_name', '?')}.", file=sys.stderr)
+    reviewed = request_json(f"{ENGINE}/releases/tags/{REVIEWED_FULL_ENGINE}")
+    stable_tag(reviewed, re.escape(REVIEWED_FULL_ENGINE))
+    return engine_release(reviewed, package)
+
+
 def awg_release(version, source, *, require_workflow=False):
     tag = f"v{version}"
     try:
         release = request_json(f"{AWG}/releases/tags/{tag}")
     except urllib.error.HTTPError as error:
         if error.code == 404:
-            raise ValueError(f"AmneziaWG does not publish an APK release for OpenWrt {version}") from error
+            raise MissingReleaseAsset(f"AmneziaWG does not publish an APK release for OpenWrt {version}") from error
         raise
     stable_tag(release, re.escape(tag))
     result = {"AWG_TAG": tag}
@@ -228,6 +243,23 @@ def awg_release(version, source, *, require_workflow=False):
     return result
 
 
+def read_selectors(path):
+    return {line.split("#", 1)[0].strip() for line in path.read_text(encoding="utf-8-sig").splitlines()}
+
+
+def compatible_openwrt(versions, selectors, log=lambda message: print(message, file=sys.stderr)):
+    for version in versions:
+        if not selectors & AWG_PACKAGES:
+            return version
+        try:
+            awg_release(version, True, require_workflow=True)
+        except MissingReleaseAsset as error:
+            log(f"OpenWrt {version}: {error}")
+        else:
+            return version
+    raise ValueError("No stable OpenWrt 25.12.x release compatible with the selected AmneziaWG source packages")
+
+
 def resolve(mode, version, selectors, *, require_workflow=False):
     source = mode == "source"
     podkop = bool(selectors & PODKOP_PACKAGES)
@@ -240,7 +272,7 @@ def resolve(mode, version, selectors, *, require_workflow=False):
             result["PODKOP_COMMIT"] = commit(PODKOP, tag)
         print(f"Verified Podkop GitHub release: {tag}.", file=sys.stderr)
     if engine:
-        result.update(newest_release(ENGINE, lambda release: engine_release(release, engine)))
+        result.update(resolve_engine(engine, strict_source=source and require_workflow))
         tag = result["ENGINE_TAG"]
         if source:
             result["ENGINE_COMMIT"] = commit(ENGINE, tag)
@@ -260,10 +292,7 @@ def main():
     try:
         if not re.fullmatch(r"25\.12\.[0-9]+", args.version):
             raise ValueError(f"unsupported OpenWrt release {args.version!r}")
-        selectors = {
-            line.split("#", 1)[0].strip()
-            for line in args.packages.read_text(encoding="utf-8-sig").splitlines()
-        }
+        selectors = read_selectors(args.packages)
         require_workflow = args.mode == "source" and os.environ.get("NX_CONTROLLER_SOURCE") == "1"
         selection = resolve(args.mode, args.version, selectors, require_workflow=require_workflow)
         for key, value in selection.items():

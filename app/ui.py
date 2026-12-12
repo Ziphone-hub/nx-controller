@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from engine import BuildEngine
+from netis_wifi import read_wifi_psk
 
 STYLE = """
 QWidget {
@@ -115,19 +116,22 @@ class BuildThread(QThread):
     progress = Signal(int)
     finished_result = Signal(bool, str, str)
 
-    def __init__(self, root, version, build_mode="imagebuilder", device_id="netis-nx31"):
+    def __init__(self, root, version, build_mode="imagebuilder", device_id="netis-nx31", discovery_profile=None,
+                 *, wifi_psk=None):
         super().__init__()
         self.root = root
         self.version = version
         self.build_mode = build_mode
         self.device_id = device_id
+        self.discovery_profile = discovery_profile
+        self.wifi_psk = wifi_psk
 
     def run(self):
         result_directory = ""
         try:
-            engine = BuildEngine(self.root, self.log_line.emit, self.progress.emit)
-            if self.build_mode == "nx-source":
-                ok, message = engine.build_nx_controller(self.device_id)
+            engine = BuildEngine(self.root, self.log_line.emit, self.progress.emit, wifi_psk=self.wifi_psk)
+            if self.build_mode in ("nx-source", "nx-discovery-source"):
+                ok, message = engine.build_nx_controller(self.device_id, discovery_profile=self.discovery_profile)
             elif self.device_id == "bpi-r4-pro-8x":
                 ok, message = engine.build_from_source_bpi_r4_pro_8x()
             else:
@@ -231,28 +235,33 @@ class MainWindow(QMainWindow):
         self.status.showMessage("Готово")
 
     def _select_device(self, *_):
-        self.device = self.devices[self.device_combo.currentData()]
+        device_id = self.device_combo.currentData()
+        previous_mode = self.build_method.currentData() if device_id == self.device["engine"] else None
+        self.device = self.devices[device_id]
+        is_netis = device_id == "netis-nx31"
         self.kit = self.root / "engine" / f'{self.device["engine"]}-buildkit'
         self.backup_store = self.kit / "backup" / "backup-OpenWrt.tar.gz"
         self.package_path = self.kit / "packages.txt"
         fixed_version = self.device.get("fixed_version")
         has_backup = self.device.get("supports_backup", True)
-        previous_mode = self.build_method.currentData()
         signals_blocked = self.build_method.blockSignals(True)
         try:
             self.build_method.clear()
+            if is_netis:
+                self.build_method.addItem("NX Controller · с обнаружением Netis", "nx-discovery-source")
             if not fixed_version:
                 self.build_method.addItem("ImageBuilder", "imagebuilder")
             self.build_method.addItem("Из исходников", "source")
             self.build_method.addItem("NX Controller · из исходников", "nx-source")
             previous_index = self.build_method.findData(previous_mode)
-            self.build_method.setCurrentIndex(max(0, previous_index))
+            default_mode = "nx-discovery-source" if is_netis else "nx-source"
+            self.build_method.setCurrentIndex(
+                previous_index if previous_index >= 0 else self.build_method.findData(default_mode)
+            )
         finally:
             self.build_method.blockSignals(signals_blocked)
         self.build_form.setRowVisible(self.backup_row, has_backup)
         self.backup_hint.setVisible(has_backup)
-        self.install_hint.setText(self.device.get("install_hint", ""))
-        self.install_hint.setVisible(bool(self.device.get("install_hint")))
         self.package_hint.setText(
             "Версии Podkop и AmneziaWG проверяются перед сборкой."
             if fixed_version else
@@ -773,7 +782,7 @@ class MainWindow(QMainWindow):
             return
         path, _ = QFileDialog.getOpenFileName(
             self, "Выбрать резервную копию OpenWrt", "",
-            "Архивы OpenWrt (*.tar.gz *.tgz);;Все файлы (*.*)"
+            "Архивы OpenWrt (*.tar.gz *.tgz *.dpapi);;Все файлы (*.*)"
         )
         if not path:
             return
@@ -787,12 +796,7 @@ class MainWindow(QMainWindow):
                 "Архив резервной копии добавлен для Netis NX31: "
                 f"{count} объектов, {total} байт; исключено сценариев /etc/uci-defaults: {skipped}."
             )
-            QMessageBox.information(
-                self, "Архив добавлен",
-                "Резервная копия проверена и подготовлена для сборки. "
-                f"Сценарии /etc/uci-defaults исключены: {skipped}. "
-                "Остальные настройки будут применены при первом запуске роутера."
-            )
+            QMessageBox.information(self, "Архив добавлен", "Резервная копия подготовлена для выбранного режима сборки.")
         except Exception as exc:
             QMessageBox.warning(self, "Некорректный архив", str(exc))
 
@@ -809,6 +813,21 @@ class MainWindow(QMainWindow):
     def _start_build(self):
         if self.job is not None:
             return
+        mode = self.build_method.currentData()
+        discovery_profile = None
+        device_id = self.device["engine"]
+        wifi_psk = None
+        if device_id == "netis-nx31":
+            try:
+                wifi_psk = read_wifi_psk(self.root)
+            except ValueError as exc:
+                QMessageBox.warning(self, "Wi-Fi Netis", str(exc))
+                return
+        if mode == "nx-discovery-source" or (mode == "nx-source" and device_id == "bpi-r4-pro-8x"):
+            discovery_profile = self.root / "catalog" / "bpi-public-discovery.json"
+            if not discovery_profile.is_file():
+                QMessageBox.warning(self, "Профиль BPI", "Встроенный профиль отсутствует. Распакуйте сборщик целиком.")
+                return
         self._set_job("build")
         self.build_state.setText("Сборка выполняется…")
         self.build_state.show()
@@ -820,8 +839,10 @@ class MainWindow(QMainWindow):
         self.build_thread = BuildThread(
             self.root,
             fixed_version or self.version_combo.currentText(),
-            self.build_method.currentData(),
-            self.device["engine"],
+            mode,
+            device_id,
+            discovery_profile,
+            wifi_psk=wifi_psk,
         )
         self.build_thread.log_line.connect(self._build_log_line)
         self.build_thread.progress.connect(self.progress.setValue)
@@ -832,13 +853,33 @@ class MainWindow(QMainWindow):
     def _build_method_changed(self, *_):
         fixed_version = self.device.get("fixed_version")
         mode = self.build_method.currentData()
-        auto_version = mode == "nx-source" and not fixed_version
+        install_hint = self.device.get("install_hint", "")
+        nx_source = mode in ("nx-source", "nx-discovery-source")
+        auto_version = nx_source and not fixed_version
         self.version_combo.setVisible(not fixed_version and not auto_version)
         self.refresh_versions_btn.setVisible(not fixed_version and not auto_version)
-        self.fixed_version.setText(fixed_version or ("Последняя стабильная 25.12.x" if auto_version else ""))
+        self.fixed_version.setText(fixed_version or ("Последняя совместимая 25.12.x" if auto_version else ""))
         self.fixed_version.setVisible(bool(fixed_version or auto_version))
-        if mode == "nx-source":
-            self.build_method_hint.setText("Сборка пакетов из исходников и проверка состава образа.")
+        has_backup = self.device.get("supports_backup", True) and not nx_source
+        self.build_form.setRowVisible(self.backup_row, has_backup)
+        self.backup_hint.setVisible(has_backup)
+        if mode == "nx-discovery-source":
+            self.build_method_hint.setText(
+                "Профиль BPI встроен. Один образ подходит для всех Netis NX31, подключаемых к этому BPI."
+            )
+            install_hint = (
+                "Установите образ без сохранения старых настроек. Подключите WAN Netis к интернету. "
+                "На BPI откройте «Заявки» → «Новые устройства» и нажмите «Разрешить». "
+                "После допуска Netis получит сертификат LuCI."
+            )
+            self.build_button.setText("Собрать образ с обнаружением")
+        elif mode == "nx-source":
+            self.build_method_hint.setText(
+                "Сборка из исходников для обновления настроенного Netis. "
+                "Для автоматической заявки на BPI выберите режим с обнаружением Netis."
+                if self.device["engine"] == "netis-nx31" else
+                "Профиль BPI встроен. При обновлении сохраните настройки NX, чтобы сохранить связь с Netis."
+            )
             self.build_button.setText("Собрать профиль NX Controller")
         elif fixed_version:
             self.build_method_hint.setText("Компиляция OpenWrt и пакетов в Ubuntu 24.04 через WSL.")
@@ -850,8 +891,12 @@ class MainWindow(QMainWindow):
             )
             self.build_button.setText("Собрать из исходников")
         else:
-            self.build_method_hint.setText("Образ создаётся из готовых пакетов OpenWrt.")
+            self.build_method_hint.setText(
+                "Образ создаётся из готовых пакетов OpenWrt. Для работы туннеля NX выберите режим NX Controller."
+            )
             self.build_button.setText("Собрать прошивку")
+        self.install_hint.setText(install_hint)
+        self.install_hint.setVisible(bool(install_hint))
 
     def _build_log_line(self, line):
         self._append_log(line)
@@ -869,7 +914,7 @@ class MainWindow(QMainWindow):
             if result_directory:
                 self._set_latest_output(Path(result_directory))
             self.show_page("Сборка")
-            QMessageBox.information(self, "Сборка завершена", message)
+            QMessageBox.information(self, "Сборка завершена", f"{message}\n\n{self.install_hint.text()}")
         else:
             QMessageBox.warning(self, "Ошибка сборки", message)
         self._check_environment()

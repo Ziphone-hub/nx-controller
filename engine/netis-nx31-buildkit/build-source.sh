@@ -23,6 +23,7 @@ SOURCE_DIR="$SOURCE_ROOT/openwrt-$VERSION"
 PACKAGE_FILE="$ROOT/packages.txt"
 OVERLAY="$ROOT/overlay"
 BACKUP_ARCHIVE="$ROOT/backup/backup-OpenWrt.tar.gz"
+if [ "${NX_CONTROLLER_SOURCE:-0}" = 1 ]; then BACKUP_ARCHIVE=""; fi
 BACKUP_IN_IMAGE="$OVERLAY/etc/openwrt-builder/backup-OpenWrt.tar.gz"
 OUTPUT_ROOT="${OPENWRT_BUILDER_CLI_OUTPUT_ROOT:-$ROOT/output}"
 BUILD_FLAVOR=""
@@ -33,6 +34,38 @@ RUN_PREFIX="openwrt-${VERSION}${BUILD_FLAVOR}_source_"
 OUT="$OUTPUT_ROOT/$1"
 
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+
+source "$ROOT/stage-overlay.sh"
+read_netis_wifi_seed
+enrollment_profile=
+discovery_profile=
+case "$#" in
+    1) ;;
+    2)
+        [ "${NX_CONTROLLER_SOURCE:-0}" = 1 ] || fail 'NX Controller source build is required for a registration profile.'
+        [ -d "$OUTPUT_ROOT" ] && [ ! -L "$OUTPUT_ROOT" ] &&
+            [ "$(stat -c '%u:%a' -- "$OUTPUT_ROOT")" = "$(id -u):700" ] ||
+            fail 'the NX Controller source build requires an owner-only staging directory for registration profiles.'
+        case "$2" in
+            --private-enrollment)
+                enrollment_profile="$OUTPUT_ROOT/profile.json"
+                [ -f "$enrollment_profile" ] && [ ! -L "$enrollment_profile" ] &&
+                    [ "$(stat -c '%u:%a' -- "$enrollment_profile")" = "$(id -u):600" ] ||
+                    fail 'the private source build requires a regular mode-0600 enrollment file.'
+                python3 "$ROOT/validate-enrollment-profile.py" -- "$enrollment_profile"
+                ;;
+            --public-discovery)
+                discovery_profile="$OUTPUT_ROOT/discovery.json"
+                [ -f "$discovery_profile" ] && [ ! -L "$discovery_profile" ] &&
+                    [ "$(stat -c '%u:%a' -- "$discovery_profile")" = "$(id -u):644" ] ||
+                    fail 'the discovery source build requires a regular mode-0644 public profile.'
+                python3 "$ROOT/validate-enrollment-profile.py" --discovery -- "$discovery_profile"
+                ;;
+            *) fail 'invalid NX Controller source build invocation.' ;;
+        esac
+        ;;
+    *) fail 'invalid source build invocation.' ;;
+esac
 
 [[ "$VERSION" =~ ^25\.12\.[0-9]+$ ]] || fail "source builds currently support OpenWrt 25.12.x; got $VERSION"
 [ "$(uname -m)" = 'x86_64' ] || fail 'OpenWrt source builds require an x86_64 Linux/WSL2 host.'
@@ -55,16 +88,18 @@ fi
 mkdir -p "$OUT"
 cleanup() {
     local result=$?
-    rm -f -- "$BACKUP_IN_IMAGE"
+    rm -f -- "$BACKUP_IN_IMAGE" "$(dirname "$BACKUP_IN_IMAGE")/netis-personal"
     if [ -n "${package_temp:-}" ]; then
         rm -f -- "$package_temp"
     fi
-    if [[ "${nx_controller_buildroot:-}" == "$SOURCE_ROOT"/.build-* ]]; then
-        if [ "$result" -ne 0 ] && [ "${NX_CONTROLLER_KEEP_FAILED_BUILDROOT:-0}" = 1 ]; then
-            printf 'Failed Netis source build retained at %s\n' "$nx_controller_buildroot" >&2
+    if [[ "${isolated_buildroot:-}" == "$SOURCE_ROOT"/.build-?????????? ]]; then
+        if [ -z "$enrollment_profile" ] && [ "$result" -ne 0 ] &&
+            [ -z "$WIFI_FLAVOR" ] &&
+            [ "${NX_CONTROLLER_KEEP_FAILED_BUILDROOT:-0}" = 1 ]; then
+            printf 'Failed Netis source build retained at %s\n' "$isolated_buildroot" >&2
             return
         fi
-        rm -rf -- "$nx_controller_buildroot"
+        rm -rf -- "$isolated_buildroot"
         return
     fi
     if [ -n "${go_recipe_overridden:-}" ]; then
@@ -96,7 +131,7 @@ if [ "${NX_CONTROLLER_SOURCE:-0}" = 1 ]; then
     if ! grep -Fxq -- '-ip-tiny' <<< "$SELECTION"; then
         SELECTION="${SELECTION:+$SELECTION$'\n'}-ip-tiny"
     fi
-    for package in kmod-wireguard wireguard-tools ip-full nx-agent luci-app-nx-agent luci-i18n-nx-agent-ru nx-wireguard-openwrt; do
+    for package in kmod-wireguard wireguard-tools ip-full luci-ssl nx-agent luci-app-nx-agent luci-i18n-nx-agent-ru nx-wireguard-openwrt; do
         if grep -Fxq -- "-$package" <<< "$SELECTION"; then
             fail "$package is required by the NX Controller source profile."
         fi
@@ -203,6 +238,35 @@ fi
 ROOTFS=("$SOURCE_DIR/build_dir"/target-*/"root.orig-$TARGET")
 [ "${#ROOTFS[@]}" -eq 1 ] && [ -d "${ROOTFS[0]}" ] ||
     fail "expected one source rootfs package database for $TARGET."
+assembled_enrollment="${ROOTFS[0]%/*}/root-$TARGET/etc/nx-enrollment/profile.json"
+if [ "${NX_CONTROLLER_SOURCE:-0}" = 1 ]; then
+    grep -aFq 'could not start cron job for' "${ROOTFS[0]%/*}/root-$TARGET/bin/busybox" ||
+        fail 'The Netis image is missing the NX cron logging fix.'
+fi
+if [ -n "$enrollment_profile" ]; then
+    [ -f "$assembled_enrollment" ] && [ ! -L "$assembled_enrollment" ] &&
+        [ "$(stat -c '%a' -- "$assembled_enrollment")" = 600 ] &&
+        cmp -s -- "$enrollment_profile" "$assembled_enrollment" ||
+        fail 'the assembled firmware is missing the private enrollment profile or its mode is wrong.'
+else
+    [ ! -e "$assembled_enrollment" ] && [ ! -L "$assembled_enrollment" ] ||
+        fail 'an enrollment profile appeared in a general-distribution image.'
+fi
+assembled_discovery="${ROOTFS[0]%/*}/root-$TARGET/etc/nx-discovery/profile.json"
+if [ -n "$discovery_profile" ]; then
+    [ -f "$assembled_discovery" ] && [ ! -L "$assembled_discovery" ] &&
+        [ "$(stat -c '%a' -- "$assembled_discovery")" = 644 ] &&
+        cmp -s -- "$discovery_profile" "$assembled_discovery" ||
+        fail 'the assembled firmware is missing the public discovery profile or its mode is wrong.'
+else
+    [ ! -e "$assembled_discovery" ] && [ ! -L "$assembled_discovery" ] ||
+        fail 'a discovery profile appeared in a build without discovery enabled.'
+fi
+assembled_wireless="${ROOTFS[0]%/*}/root-$TARGET/etc/config/wireless"
+[ -f "$assembled_wireless" ] && [ ! -L "$assembled_wireless" ] &&
+    cmp -s -- "$ROOT/overlay/etc/config/wireless" "$assembled_wireless" ||
+    fail 'the firmware is missing the credential-free factory Wi-Fi configuration.'
+verify_netis_wifi_seed "${ROOTFS[0]%/*}/root-$TARGET"
 HOST_BIN="$SOURCE_DIR/staging_dir/host/bin"
 NORMALIZED_MANIFEST="$OUT/.normalized-packages.manifest"
 "$HOST_BIN/fakeroot" "$HOST_BIN/apk" --root "${ROOTFS[0]}" --no-logfile \
@@ -236,7 +300,9 @@ for artifact in "${ARTIFACTS[@]}"; do [ -f "$artifact" ] && cp -a "$artifact" "$
 SYSUPGRADE_IMAGES=("$OUT/"*"$PROFILE"*squashfs-sysupgrade.itb)
 [ "${#SYSUPGRADE_IMAGES[@]}" -eq 1 ] || fail "expected one NX31 sysupgrade ITB image; found ${#SYSUPGRADE_IMAGES[@]}."
 [ -s "${SYSUPGRADE_IMAGES[0]}" ] || fail "NX31 sysupgrade image is empty."
-FINAL="$OUT/netis-nx31-openwrt-$VERSION-podkop-amneziawg$BUILD_FLAVOR-squashfs-sysupgrade.itb"
+DISCOVERY_FLAVOR=
+if [ -n "$discovery_profile" ]; then DISCOVERY_FLAVOR=-nx-discovery; fi
+FINAL="$OUT/netis-nx31-openwrt-$VERSION-podkop-amneziawg$BUILD_FLAVOR$DISCOVERY_FLAVOR$WIFI_FLAVOR-squashfs-sysupgrade.itb"
 
 {
     printf '# Mode: OpenWrt source build / OpenWrt %s / Netis NX31\n' "$VERSION"
@@ -249,10 +315,20 @@ cp "$SOURCE_DIR/.config" "$OUT/build-config.txt"
     printf 'OpenWrt tag: v%s\n' "$VERSION"
     printf 'OpenWrt commit: %s\n' "$(git -C "$SOURCE_DIR" rev-parse HEAD)"
     printf 'Target/profile: %s/%s/%s\n' "$TARGET" "$SUBTARGET" "$PROFILE"
+    if [ -n "$WIFI_FLAVOR" ]; then printf 'Embedded Wi-Fi credential: private\n'; fi
     if [ "${NX_CONTROLLER_SOURCE:-0}" = 1 ]; then
         printf 'Source profile: nx-controller\n'
         printf 'Base source and kernel: OpenWrt v%s (local kernel ABI verified)\n' "$VERSION"
         printf 'Root filesystem packages: local signed source-built APK repository only\n'
+        printf 'Embedded settings archive: none\n'
+        if [ -n "$enrollment_profile" ]; then
+            printf 'Embedded NX enrollment profile: per-device\n'
+        fi
+        if [ -n "$discovery_profile" ]; then
+            printf 'Embedded NX discovery profile: controller public parameters\n'
+            profile_checksum=$(sha256sum -- "$assembled_discovery")
+            printf 'NX pairing profile SHA-256: %s\n' "${profile_checksum%% *}"
+        fi
     else
         printf 'Base source and kernel: OpenWrt v%s (official kernel ABI verified)\n' "$VERSION"
         printf 'Root filesystem packages: fresh signed OpenWrt repositories and selected source-built packages\n'

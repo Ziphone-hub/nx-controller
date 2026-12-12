@@ -49,7 +49,7 @@ func TestPrivateWireGuardJobProofAndDurableReceipt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := New(store).(*server)
+	handler := New(store, nil).(*server)
 	handler.now = func() time.Time { return now }
 	call := func(scheme, address, path string, value any, want int, result any) {
 		t.Helper()

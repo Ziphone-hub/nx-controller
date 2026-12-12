@@ -1,0 +1,14 @@
+#!/bin/sh
+
+[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = 'bananapi,bpi-r4-pro-8x' ] || exit 0
+
+# Clear active triggers and switch PHYs from autonomous control to off.
+status=0
+for led in /sys/class/leds/*; do
+    [ -e "$led/brightness" ] || continue
+    if [ -e "$led/trigger" ]; then
+        printf 'none\n' > "$led/trigger" || status=1
+    fi
+    printf '0\n' > "$led/brightness" || status=1
+done
+exit "$status"

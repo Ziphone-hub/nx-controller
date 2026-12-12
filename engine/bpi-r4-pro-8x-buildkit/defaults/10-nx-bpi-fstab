@@ -1,0 +1,14 @@
+#!/bin/sh
+
+# The ROM config serves early extroot probing. Keep the usual first-boot
+# inventory of disabled mount entries without replacing a configured SSD.
+config=/etc/config/fstab
+if [ ! -f "$config" ] || cmp -s "$config" "/rom$config"; then
+    candidate="$(mktemp /etc/config/.fstab.XXXXXX)" || exit 1
+    if /sbin/block detect > "$candidate" && [ -s "$candidate" ] && mv -f "$candidate" "$config"; then
+        exit 0
+    fi
+    rm -f "$candidate"
+    exit 1
+fi
+exit 0

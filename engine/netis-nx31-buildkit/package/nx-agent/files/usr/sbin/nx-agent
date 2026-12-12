@@ -1,4 +1,5 @@
 #!/bin/sh
+set +x
 
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
@@ -10,9 +11,23 @@ private_key=$state_dir/wireguard.key
 token_file=$state_dir/registration.token
 poll_file=$state_dir/registration.poll
 registration_file=$state_dir/registration.state
+registration_ca=$state_dir/registration-ca.pem
 retry_file=$run_dir/retry.state
+luci_retry_file=$run_dir/luci-retry.state
+luci_active_dir=/var/run/nx-wireguard/active
 registration_client=/usr/sbin/nx-agent-register
 config_file=/etc/config/nx_agent
+enrollment_profile=/etc/nx-enrollment/profile.json
+enrollment_marker=$state_dir/enrollment.sha256
+discovery_profile=/etc/nx-discovery/profile.json
+discovery_marker=$state_dir/discovery.sha256
+enrollment_helper=/usr/libexec/nx-agent-enroll
+enrollment_board=/tmp/sysinfo/board_name
+enrollment_wan_mac=/sys/class/net/eth1/address
+enrollment_plan=/etc/nx-wireguard/plan.json
+enrollment_jobs_ca=/etc/nx-wireguard/jobs-ca.pem
+enrollment_core=/usr/sbin/nx-wireguard
+enrollment_service=/etc/init.d/nx-wireguard
 
 fail() {
     printf 'nx-agent: %s\n' "$*" >&2
@@ -27,6 +42,12 @@ secure_dir() {
 secure_file() {
     [ ! -L "$1" ] && [ -f "$1" ] &&
         [ "$(stat -c '%u:%a' "$1" 2>/dev/null)" = 0:600 ]
+}
+
+public_ca_file() {
+    [ ! -L "$1" ] && [ -f "$1" ] || return 1
+    case "$(stat -c '%u:%a' "$1" 2>/dev/null)" in 0:600|0:644) return 0 ;; esac
+    return 1
 }
 
 file_exists() {
@@ -55,12 +76,16 @@ restore_state_permissions() (
     exec 8<"$state_dir" || return 1
     [ -d "$opened" ] &&
         [ "$(stat -Lc '%u:%a:%d:%i' "$opened" 2>/dev/null)" = "$metadata" ] || return 1
-    for file in "$private_key" "$token_file" "$poll_file" "$registration_file"; do
+    for file in "$private_key" "$token_file" "$poll_file" "$registration_file" "$enrollment_marker" "$discovery_marker"; do
         file="$opened/${file##*/}"
         if file_exists "$file" && ! secure_file "$file"; then
             return 1
         fi
     done
+    file="$opened/${registration_ca##*/}"
+    if file_exists "$file" && ! public_ca_file "$file"; then
+        return 1
+    fi
     chmod 0700 "$opened" && secure_dir "$state_dir"
 )
 
@@ -113,16 +138,20 @@ valid_wan_device() {
     [ "${#1}" -le 15 ]
 }
 
+valid_secret() {
+    case "$1" in
+        *[!A-Za-z0-9_-]*|AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA) return 1 ;;
+        *[AEIMQUYcgkosw048]) [ "${#1}" -eq 43 ] ;;
+        *) return 1 ;;
+    esac
+}
+
 valid_token() {
     local token
     secure_dir "$state_dir" && secure_file "$token_file" || return 1
     case "$(stat -c '%s' "$token_file" 2>/dev/null)" in 43|44) ;; *) return 1 ;; esac
     token="$(cat "$token_file")" || return 1
-    case "$token" in
-        *[!A-Za-z0-9_-]*|AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA) return 1 ;;
-        *[AEIMQUYcgkosw048]) [ "${#token}" -eq 43 ] ;;
-        *) return 1 ;;
-    esac
+    valid_secret "$token"
 }
 
 read_wan_mac() {
@@ -157,7 +186,13 @@ write_fields() (
     printf '%s\n' "$@" >"$temporary" && mv -f -- "$temporary" "$path"
 )
 
+valid_verification_code() {
+    case "$1" in ''|*[!0-9A-F]*) return 1 ;; esac
+    [ "${#1}" -eq 16 ]
+}
+
 valid_receipt() {
+    [ -z "${5-}" ] || { [ "$1" = pending ] && valid_verification_code "$5"; } || return 1
     case "$1" in
         queued|registering) return 0 ;;
         pending)
@@ -184,7 +219,7 @@ valid_receipt() {
 
 read_registration() {
     saved_status= saved_origin= saved_wan= saved_mac= saved_key=
-    saved_address= saved_request= saved_expiry=
+    saved_address= saved_request= saved_expiry= saved_code=
     file_exists "$registration_file" || return 0
     secure_dir "$state_dir" && secure_file "$registration_file" || return 1
     {
@@ -192,9 +227,10 @@ read_registration() {
             IFS= read -r saved_origin && IFS= read -r saved_wan &&
             IFS= read -r saved_mac && IFS= read -r saved_key &&
             IFS= read -r saved_address && IFS= read -r saved_request &&
-            IFS= read -r saved_expiry
+            IFS= read -r saved_expiry &&
+            { IFS= read -r saved_code || [ -z "$saved_code" ]; }
     } <"$registration_file" &&
-        valid_receipt "$saved_status" "$saved_address" "$saved_request" "$saved_expiry"
+        valid_receipt "$saved_status" "$saved_address" "$saved_request" "$saved_expiry" "$saved_code"
 }
 
 read_retry() {
@@ -217,9 +253,10 @@ schedule_retry() {
 }
 
 status() {
-    local public identity enabled_json=false registration=idle token_configured=false extra=
+    local public identity profile_origin enabled_json=false registration=idle token_configured=false discovery_json=false extra=
     read_settings
     [ "$enabled" = 1 ] && enabled_json=true
+    secure_file "$discovery_marker" && discovery_json=true
     if file_exists "$private_key"; then
         if public="$(read_public_key)"; then
             identity=ready
@@ -237,6 +274,15 @@ status() {
     if [ "$enabled" != 1 ]; then
         registration=disabled
         registration_error=
+        if [ "$enabled:$origin:$wan_device" = 0:: ] && [ "$identity" != invalid ] &&
+            public_ca_file "$discovery_profile" &&
+            ! file_exists "$enrollment_profile" && ! file_exists "$enrollment_marker" &&
+            ! file_exists "$registration_file" && ! file_exists "$registration_ca" &&
+            ! file_exists "$token_file" && ! file_exists "$poll_file" &&
+            ! file_exists "$enrollment_plan"; then
+            registration=discovering
+            discovery_json=true
+        fi
     elif [ -z "$origin" ]; then
         registration=unconfigured
         registration_error=
@@ -250,11 +296,16 @@ status() {
                 pending)
                     registration=pending
                     extra=",\"request_id\":\"$saved_request\",\"expires_at\":\"$saved_expiry\""
+                    [ -z "$saved_code" ] || extra="$extra,\"verification_code\":\"$saved_code\""
                     ;;
                 registered)
                     registration=registered
                     registration_error=
                     extra=",\"address\":\"$saved_address\""
+                    if [ "$wan_device" = eth1 ] && public_ca_file "$discovery_profile"; then
+                        profile_origin="$(jsonfilter -i "$discovery_profile" -e '@.controller_url' 2>/dev/null)"
+                        [ "${profile_origin%/}" != "$origin" ] || discovery_json=true
+                    fi
                     ;;
             esac
         fi
@@ -263,21 +314,26 @@ status() {
         [ "$registration" = idle ] && registration=error
         extra="$extra,\"registration_error\":\"$registration_error\""
     fi
-    printf '{"enabled":%s,"identity":"%s","registration":"%s","token_configured":%s%s}\n' \
-        "$enabled_json" "$identity" "$registration" "$token_configured" "$extra"
+    printf '{"enabled":%s,"identity":"%s","registration":"%s","token_configured":%s,"discovery":%s%s}\n' \
+        "$enabled_json" "$identity" "$registration" "$token_configured" "$discovery_json" "$extra"
     [ "$identity" != invalid ]
 }
 
 save_result() {
-    local reply="$1" state address request expiry
+    local reply="$1" state address request expiry code=
     state="$(jsonfilter -s "$reply" -e '@.status' 2>/dev/null)"
     case "$state" in
         pending)
             request="$(jsonfilter -s "$reply" -e '@.request_id' 2>/dev/null)"
             expiry="$(jsonfilter -s "$reply" -e '@.expires_at' 2>/dev/null)"
-            valid_receipt pending '' "$request" "$expiry" || return 1
-            if [ "$saved_status" != pending ] || [ "$saved_request" != "$request" ] || [ "$saved_expiry" != "$expiry" ]; then
-                write_fields "$registration_file" pending "$origin" "$wan_device" "$mac" "$public" '' "$request" "$expiry" ||
+            if [ "$enrollment_active" = discovery ]; then
+                code="$(jsonfilter -s "$reply" -e '@.verification_code' 2>/dev/null)"
+                valid_verification_code "$code" || return 1
+            fi
+            valid_receipt pending '' "$request" "$expiry" "$code" || return 1
+            if [ "$saved_status" != pending ] || [ "$saved_request" != "$request" ] ||
+                [ "$saved_expiry" != "$expiry" ] || [ "$saved_code" != "$code" ]; then
+                write_fields "$registration_file" pending "$origin" "$wan_device" "$mac" "$public" '' "$request" "$expiry" "$code" ||
                     return 1
             fi
             schedule_retry 30 ''
@@ -288,19 +344,87 @@ save_result() {
             write_fields "$registration_file" registered "$origin" "$wan_device" "$mac" "$public" "$address" '' '' ||
                 return 1
             rm -f -- "$poll_file" "$retry_file"
+            if [ -n "$enrollment_active" ]; then
+                activate_registered_enrollment "$address" || schedule_retry 30 ''
+            fi
             ;;
         *) return 1 ;;
     esac
 }
 
+call_registration_client() {
+    if file_exists "$registration_ca"; then
+        public_ca_file "$registration_ca" || return 1
+        "$registration_client" "$@" -ca-file "$registration_ca"
+    else
+        "$registration_client" "$@"
+    fi
+}
+
+provision_discovery_luci() {
+    local device_mac="$1" device_key="$2" address="$3" retry_at=0 interval=300 profile_origin profile_ca plan
+    [ "$wan_device" = eth1 ] && [ "$(cat "$enrollment_board" 2>/dev/null)" = netis,nx31 ] &&
+        public_ca_file "$discovery_profile" && secure_file "$enrollment_jobs_ca" &&
+        [ "$(uci -q get nx_wireguard.main.job_ca_file)" = "$enrollment_jobs_ca" ] &&
+        ! file_exists "$enrollment_plan.job.json" && [ -x "$registration_client" ] || return 0
+    profile_origin="$(jsonfilter -i "$discovery_profile" -e '@.controller_url' 2>/dev/null)" &&
+        profile_ca="$(jsonfilter -i "$discovery_profile" -e '@.ca_pem' 2>/dev/null)" &&
+        [ "${profile_origin%/}" = "$origin" ] &&
+        printf '%s\n' "$profile_ca" | cmp -s - "$enrollment_jobs_ca" || return 0
+    plan="$luci_active_dir/plan.json"
+    if file_exists "$luci_active_dir/endpoint-plan.json"; then
+        plan="$luci_active_dir/endpoint-plan.json"
+    fi
+    secure_dir "$luci_active_dir" && secure_file "$plan" || return 0
+    if file_exists "$luci_retry_file"; then
+        secure_file "$luci_retry_file" || return 0
+        IFS= read -r retry_at < "$luci_retry_file" || return 0
+        case "$retry_at" in ''|*[!0-9]*) return 0 ;; esac
+    fi
+    [ "$started" -ge "$retry_at" ] || return 0
+    if "$registration_client" luci-tls -plan "$plan" -key-file "$private_key" -ca-file "$enrollment_jobs_ca" \
+        -mac "$device_mac" -public-key "$device_key" -address "$address" >/dev/null 2>&1; then
+        interval=3600
+    fi
+    write_fields "$luci_retry_file" "$((started + interval))" || true
+}
+
+activate_registered_enrollment() {
+    enrollment_activate "$1" || return 1
+    if [ "$enrollment_active" = discovery ]; then
+        provision_discovery_luci "$mac" "$public" "$1"
+    fi
+    return 0
+}
+
 tick() {
     local started retry_at registration_error public mac reply rc
+    local enrollment_active= enrollment_mac enrollment_origin enrollment_endpoint
+    local enrollment_server_key enrollment_key enrollment_secret enrollment_ca enrollment_digest
+
     read_settings
-    [ "$enabled" = 1 ] && [ -n "$origin" ] || return 0
+    if [ "$enabled" != 1 ] || [ -z "$origin" ]; then
+        file_exists "$enrollment_profile" || file_exists "$discovery_profile" || return 0
+    fi
     lock_identity
-    read_settings
-    [ "$enabled" = 1 ] && [ -n "$origin" ] || return 0
     ensure_dir "$run_dir" || fail 'could not initialize the runtime state directory'
+    read_settings
+    if file_exists "$discovery_marker"; then
+        [ -r "$enrollment_helper" ] || return 0
+        . "$enrollment_helper"
+        discovery_prepare || return 0
+    elif file_exists "$enrollment_profile" || file_exists "$enrollment_marker"; then
+        [ -r "$enrollment_helper" ] || return 0
+        . "$enrollment_helper"
+        enrollment_prepare || {
+            # An interrupted personalized installation must not use a manual token.
+            file_exists "$enrollment_marker" && return 0
+        }
+    elif [ "$enabled" = 0 ] && file_exists "$discovery_profile" && [ -r "$enrollment_helper" ]; then
+        . "$enrollment_helper"
+        discovery_prepare || return 0
+    fi
+    [ "$enabled" = 1 ] && [ -n "$origin" ] || return 0
     IFS=' ' read -r started _ </proc/uptime || fail 'could not read system uptime'
     started=${started%%.*}
     case "$started" in ''|*[!0-9]*) fail 'invalid system uptime' ;; esac
@@ -314,10 +438,15 @@ tick() {
     # A completed registration is reused on the same origin and identity.
     if [ "$saved_status" = registered ] && [ "$saved_origin" = "$origin" ] &&
         [ "$saved_wan" = "$wan_device" ] && [ "$saved_key" = "$public" ]; then
+        if [ -n "$enrollment_active" ]; then
+            mac="$(read_wan_mac)" && activate_registered_enrollment "$saved_address" || schedule_retry 30 ''
+            return
+        fi
         if [ "$(uci -q get nx_wireguard.main.jobs_enabled)" = 1 ] &&
             [ -x /usr/libexec/nx-wireguard-openwrt ] &&
             mac="$(read_wan_mac)" && [ "$mac" = "$saved_mac" ]; then
-            /usr/libexec/nx-wireguard-openwrt jobs "$saved_mac" "$saved_key" "$saved_address"
+            /usr/libexec/nx-wireguard-openwrt jobs "$saved_mac" "$saved_key" "$saved_address" &&
+                provision_discovery_luci "$saved_mac" "$saved_key" "$saved_address"
             return
         fi
         return 0
@@ -340,7 +469,11 @@ tick() {
             schedule_retry 60 state_invalid
             return
         fi
-        reply="$("$registration_client" status -url "$origin" -poll-file "$poll_file" 2>/dev/null)"
+        if [ "$enrollment_active" = discovery ]; then
+            reply="$(call_registration_client discovery-status -url "$origin" -key-file "$private_key" -poll-file "$poll_file" 2>/dev/null)"
+        else
+            reply="$(call_registration_client status -url "$origin" -poll-file "$poll_file" 2>/dev/null)"
+        fi
         rc=$?
         case "$rc" in
             0) save_result "$reply" || schedule_retry 60 state_invalid; return ;;
@@ -352,7 +485,7 @@ tick() {
             *) schedule_retry 60 controller_unavailable; return ;;
         esac
     fi
-    if ! valid_token; then
+    if [ -z "$enrollment_active" ] && ! valid_token; then
         if file_exists "$token_file"; then
             schedule_retry 60 token_invalid
         else
@@ -366,8 +499,15 @@ tick() {
     fi
     # The helper saves the polling secret before its HTTPS call. After a lost
     # response, the next pass checks that secret before resubmitting.
-    reply="$("$registration_client" register -url "$origin" -mac "$mac" -key-file "$private_key" \
-        -token-file "$token_file" -poll-file "$poll_file" 2>/dev/null)"
+    case "$enrollment_active" in
+        invitation) reply="$(enrollment_register 2>/dev/null)" ;;
+        discovery)
+            reply="$(call_registration_client discover -url "$origin" -mac "$mac" -key-file "$private_key" \
+                -poll-file "$poll_file" 2>/dev/null)"
+            ;;
+        *) reply="$(call_registration_client register -url "$origin" -mac "$mac" -key-file "$private_key" \
+            -token-file "$token_file" -poll-file "$poll_file" 2>/dev/null)" ;;
+    esac
     rc=$?
     case "$rc" in
         0) save_result "$reply" || schedule_retry 60 state_invalid ;;
@@ -379,6 +519,7 @@ tick() {
 request_registration() {
     lock_identity
     read_settings
+    ! file_exists "$discovery_marker" || return 2
     [ "$enabled" = 1 ] && valid_origin "$origin" || return 2
     write_fields "$registration_file" queued "$origin" "$wan_device" '' '' '' '' '' || return 1
     rm -f -- "$poll_file" "$retry_file"
@@ -418,6 +559,8 @@ valid_origin() {
 }
 
 configure() (
+    local lock_mode="$1"
+    shift
     local wanted_enabled="$1" wanted_origin="$2" wanted_wan="${3-}"
     local staging staged_package staged_file candidate=
     case "$wanted_enabled" in 0|1) ;; *) return 2 ;; esac
@@ -430,7 +573,7 @@ configure() (
     if [ -n "$wanted_wan" ]; then
         valid_wan_device "$wanted_wan" || return 2
     fi
-    lock_identity
+    [ "$lock_mode" = already_locked ] || lock_identity
     ensure_dir "$run_dir" || return 1
     [ -f "$config_file" ] && [ ! -L "$config_file" ] || return 1
 
@@ -465,7 +608,7 @@ shift
 case "$command" in
     configure)
         [ "$#" -eq 2 ] || [ "$#" -eq 3 ] || exit 2
-        configure "$@"
+        configure acquire "$@"
         ;;
     status|init-key|public-key|tick|register|request-registration)
         [ "$#" -eq 0 ] || exit 2

@@ -1,0 +1,291 @@
+#!/bin/sh
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+umask 077
+. /usr/libexec/nx-backup-common
+
+system=/etc
+factory_config=/rom/etc/config
+database="$system/nx-controller/nx.db"
+action="${1:-}"
+[ "$#" -eq 1 ] || nx_fail 'Usage: nx-ssd-recover boot|retry|check|snapshot'
+case "$action" in
+    boot|retry)
+        [ "$(uci -q get nx_backup.main.restore_on_boot)" = 1 ] || exit 0
+        # A present database, including a zero-length, damaged, or symlinked one,
+        # is never a request to replace state.
+        if [ -e "$database" ] || [ -L "$database" ]; then exit 0; fi
+        ;;
+    check|snapshot) ;;
+    *) nx_fail 'Usage: nx-ssd-recover boot|retry|check|snapshot' ;;
+esac
+nx_require_root
+
+volume="$(uci -q get nx_backup.main.mountpoint)" || nx_fail 'Set the backup mountpoint.'
+uuid="$(uci -q get nx_backup.main.uuid)" || nx_fail 'Pin the recovery SSD by its filesystem UUID.'
+[ -n "$uuid" ] || nx_fail 'Pin the recovery SSD by its filesystem UUID.'
+key="$(uci -q get nx_backup.main.key_file)" || nx_fail 'Configure the recovery key.'
+[ "$key" = "$system/nx-controller/backup.key" ] ||
+    nx_fail 'Automatic recovery uses the retained eMMC key at /etc/nx-controller/backup.key.'
+[ -f "$key" ] && [ ! -L "$key" ] && [ "$(readlink -f -- "$key")" = "$key" ] &&
+    [ "$(stat -c '%u %a' -- "$key")" = '0 600' ] ||
+    nx_fail 'The retained recovery key must be a private regular file owned by root.'
+nx_backup_lock || nx_fail 'Backup or recovery is already active, or locking failed.'
+
+if [ "$action" = snapshot ]; then
+    nx_enter_volume "$volume"
+    nx_require_volume_uuid "$uuid"
+    nx_enter_backup_directory create
+else
+    nx_enter_volume "$volume" read
+    nx_require_volume_uuid "$uuid"
+    nx_enter_backup_directory read
+fi
+
+stage=
+snapshot=
+cleanup() {
+    if [ -n "$snapshot" ]; then
+        rm -f -- "$snapshot/archive.nxbackup"
+        rmdir -- "$snapshot"
+    fi
+    if [ -n "$stage" ]; then
+        case "$stage" in
+            "$system"/.nx-recovery.*) rm -rf -- "$stage" ;;
+        esac
+    fi
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+if [ "$action" = snapshot ]; then
+    [ "$(uci -q get nx_controller.main.database || :)" = "$database" ] ||
+        nx_fail 'Automatic recovery requires the standard NX database.'
+    [ -f "$database" ] && [ ! -L "$database" ] || nx_fail 'The current NX database is absent.'
+    snapshot="$(mktemp -d .snapshot.XXXXXX)" || nx_fail 'Cannot stage the SSD snapshot.'
+    stamp="$(date -u +%Y%m%dT%H%M%SZ)" || nx_fail 'Cannot date the SSD snapshot.'
+    archive="nx-bpi-recovery-$stamp-${snapshot##*.}.nxbackup"
+    nx_valid_recovery_archive "$archive" || nx_fail 'Cannot name the SSD snapshot.'
+    reply="$("$nx_controller" backup -root / -output "$snapshot/archive.nxbackup" -key-file "$key")" || exit 1
+    created="$(nx_read_id "$reply")" || nx_fail 'Backup returned an invalid ID.'
+    reply="$("$nx_controller" backup-verify -archive "$snapshot/archive.nxbackup" -key-file "$key")" || exit 1
+    verified="$(nx_read_id "$reply")" || nx_fail 'Verification returned an invalid ID.'
+    [ "$created" = "$verified" ] || nx_fail 'SSD snapshot verification returned a different archive.'
+    ln -T -- "$snapshot/archive.nxbackup" "$archive" || nx_fail 'Cannot publish the SSD snapshot.'
+    nx_record_recovery_archive "$archive" "$verified" || nx_fail 'Cannot record the verified SSD snapshot.'
+    printf 'SSD recovery snapshot verified: %s\n' "$archive"
+    exit 0
+fi
+
+private_input() {
+    [ -f "$1" ] && [ ! -L "$1" ] &&
+        [ "$(stat -c '%u %a %d' -- "$1")" = "0 600 $nx_volume_device" ]
+}
+
+expected=
+if [ -e .recovery-current ] || [ -L .recovery-current ]; then
+    private_input .recovery-current || nx_fail 'The SSD recovery pointer must be a private regular file.'
+    [ "$(wc -c <.recovery-current)" -le 160 ] || nx_fail 'Invalid SSD recovery pointer.'
+    tab="$(printf '\t')"
+    extra=
+    if ! { IFS="$tab" read -r archive expected extra && [ -z "$extra" ] &&
+        ! IFS= read -r extra && [ -z "$extra" ]; } <.recovery-current; then
+        nx_fail 'Invalid SSD recovery pointer.'
+    fi
+    case "$expected" in ''|*[!0-9a-f]*) nx_fail 'Invalid archive ID in SSD recovery pointer.' ;; esac
+    [ "${#expected}" -eq 32 ] || nx_fail 'Invalid archive ID in SSD recovery pointer.'
+else
+    private_input .last-success || nx_fail 'There is no verified SSD backup selected for recovery.'
+    extra=
+    if ! { IFS= read -r slot && ! IFS= read -r extra && [ -z "$extra" ]; } <.last-success; then
+        nx_fail 'Invalid weekly SSD backup marker.'
+    fi
+    case "$slot" in 20[0-9][0-9][01][0-9][0-3][0-9]) ;; *) nx_fail 'Invalid weekly SSD backup date.' ;; esac
+    archive="nx-bpi-$slot.nxbackup"
+fi
+nx_valid_recovery_archive "$archive" && private_input "$archive" ||
+    nx_fail 'The selected archive must be a private regular file on the recovery SSD.'
+reply="$("$nx_controller" backup-verify -archive "$archive" -key-file "$key")" || exit 1
+verified="$(nx_read_id "$reply")" || nx_fail 'Verification returned an invalid archive ID.'
+[ -z "$expected" ] || [ "$expected" = "$verified" ] || nx_fail 'The verified archive does not match the SSD recovery pointer.'
+
+stage="$(mktemp -d "$system/.nx-recovery.XXXXXX")" || nx_fail 'Cannot stage recovery on eMMC.'
+"$nx_controller" restore -archive "$archive" -target "$stage" -key-file "$key" -confirm "$verified" >/dev/null || exit 1
+payload="$stage/etc"
+[ -f "$payload/nx-controller/nx.db" ] || nx_fail 'The verified archive contains no NX database.'
+
+present() { [ -e "$1" ] || [ -L "$1" ]; }
+regular() { [ -f "$1" ] && [ ! -L "$1" ] && [ "$(readlink -f -- "$1")" = "$1" ]; }
+check_directory() {
+    if present "$1"; then
+        [ -d "$1" ] && [ ! -L "$1" ] && [ "$(readlink -f -- "$1")" = "$1" ] || return 1
+        case "$(stat -c '%u %a' -- "$1")" in '0 700'|'0 750'|'0 755') ;; *) return 1 ;; esac
+    fi
+}
+
+factory_or_missing() {
+    local name="$1" current="$system/config/$1" default="$factory_config/$1"
+    ! present "$current" || { regular "$default" && cmp -s -- "$current" "$default"; }
+}
+
+select_config() {
+    local name="$1" saved="$payload/config/$1" current="$system/config/$1" selected
+    if present "$current"; then regular "$current" || nx_fail "Unsafe destination: $current."; fi
+    selected="$current"
+    if present "$saved"; then
+        regular "$saved" || nx_fail "Unsafe archived configuration: $name."
+        if factory_or_missing "$name"; then selected="$saved"; fi
+    fi
+    if [ -f "$selected" ]; then
+        cp -- "$selected" "$uci_config/${uci_prefix}_$name" || nx_fail "Cannot stage configuration: $name."
+        recovery_uci show "$name" >/dev/null || nx_fail "Invalid recovery configuration: $name."
+    fi
+}
+
+# Alias the staged packages so UCI cannot apply pending changes for live package names.
+recovery_uci() { uci -q -c "$uci_config" -P "$uci_delta" "$1" "${uci_prefix}_$2"; }
+
+publish_config() {
+    local name="$1" current="$system/config/$1" selected="$uci_config/${uci_prefix}_$1"
+    [ -f "$selected" ] || return 0
+    if present "$current"; then
+        regular "$current" || nx_fail "Unsafe destination: $current."
+        if cmp -s -- "$current" "$selected"; then return 0; fi
+    fi
+    factory_or_missing "$name" || nx_fail "The active configuration changed during recovery: $name."
+    mv -fT -- "$selected" "$current" || nx_fail "Cannot publish recovered configuration: $name."
+}
+
+recovery_runtime_file() {
+    local target="$1" allowed="$2"
+    case "$target" in /*) ;; *) return 1 ;; esac
+    if regular "$target"; then
+        printf '%s\n' "$target"
+    elif [ "$target" = "$system/$allowed" ] && regular "$payload/$allowed"; then
+        printf '%s\n' "$payload/$allowed"
+    else
+        return 1
+    fi
+}
+
+check_pair() {
+    local left="$1" right="$2" required="$3" item
+    if regular "$system/$left" && regular "$system/$right"; then return 0; fi
+    if ! present "$system/$left" && ! present "$system/$right" &&
+        [ "$required" = 0 ] && [ ! -f "$payload/$left" ] && [ ! -f "$payload/$right" ]; then return 0; fi
+    for item in "$left" "$right"; do
+        [ -f "$payload/$item" ] || nx_fail "The archive does not contain a complete pair for $left and $right."
+        if present "$system/$item"; then
+            regular "$system/$item" && cmp -s -- "$system/$item" "$payload/$item" ||
+                nx_fail "The existing incomplete pair conflicts with the archive: $item."
+        fi
+    done
+}
+
+uci_config="$stage/uci-config"
+uci_delta="$stage/uci-delta"
+uci_prefix="nx_recovery_${stage##*.}"
+mkdir -- "$uci_config" "$uci_delta" || nx_fail 'Cannot stage the NX configurations.'
+check_directory "$system/config" && [ -d "$system/config" ] || nx_fail 'Unsafe live UCI directory.'
+select_config nx_controller
+select_config nx_wireguard
+[ "$(recovery_uci get nx_controller.main.database || :)" = "$database" ] ||
+    nx_fail 'Automatic recovery requires the standard NX database.'
+
+tls_required=0
+enrollment_required=0
+for service in registration jobs admin enrollment; do
+    case "$(recovery_uci get "nx_controller.$service.enabled" || :)" in
+        1|on|true|yes|enabled) ;;
+        *) continue ;;
+    esac
+    cert="$(recovery_uci get "nx_controller.$service.tls_cert" || :)"
+    private="$(recovery_uci get "nx_controller.$service.tls_key" || :)"
+    if [ "$service" = enrollment ] && [ "$cert" = "$system/nx-controller/enrollment.pem" ] &&
+        [ "$private" = "$system/nx-controller/enrollment.key" ]; then
+        enrollment_required=1
+    elif [ "$service" != enrollment ] && [ "$cert" = "$system/nx-controller/tls-chain.pem" ] &&
+        [ "$private" = "$system/nx-controller/tls.key" ]; then
+        tls_required=1
+    else
+        regular "$cert" && regular "$private" ||
+            nx_fail "The active $service TLS paths are outside the archive and must already exist."
+    fi
+done
+wg_required=0
+case "$(recovery_uci get nx_wireguard.main.enabled || :)" in
+    1|on|true|yes|enabled) wg_required=1 ;;
+esac
+
+files='nx-controller/ca.pem nx-controller/ca.key nx-controller/tls-chain.pem nx-controller/tls.key nx-controller/registration.token nx-controller/server-public.key nx-controller/enrollment.pem nx-controller/enrollment.key nx-wireguard/plan.json nx-wireguard/server.key'
+for dir in nx-controller nx-wireguard; do
+    check_directory "$system/$dir" || nx_fail "Unsafe destination directory: $dir."
+done
+for item in $files; do
+    if present "$system/$item"; then regular "$system/$item" || nx_fail "Unsafe destination: $item."; fi
+done
+check_pair nx-controller/tls-chain.pem nx-controller/tls.key "$tls_required"
+check_pair nx-controller/enrollment.pem nx-controller/enrollment.key "$enrollment_required"
+check_pair nx-wireguard/plan.json nx-wireguard/server.key 0
+
+if [ "$wg_required" = 1 ]; then
+    plan="$(recovery_uci get nx_wireguard.main.plan_file || :)"
+    private="$(recovery_uci get nx_wireguard.main.key_file || :)"
+    plan="$(recovery_runtime_file "${plan:-$system/nx-wireguard/plan.json}" nx-wireguard/plan.json)" &&
+        private="$(recovery_runtime_file "${private:-$system/nx-wireguard/server.key}" nx-wireguard/server.key)" ||
+        nx_fail 'The recovered WireGuard service requires its matching plan and key.'
+    [ "$(stat -c '%u %a' -- "$private")" = '0 600' ] &&
+        details="$(nx-wireguard validate -plan "$plan" -key-file "$private")" &&
+        [ "$(printf '%s\n' "$details" | jsonfilter -e '@.role')" = server ] ||
+        nx_fail 'The recovered WireGuard plan and key must be valid server settings.'
+fi
+
+phone="$payload/nx-controller/phone-network.json"
+if present "$phone"; then
+    regular "$phone" && "$nx_controller" restore-phone-network -file "$phone" ||
+        nx_fail 'Cannot validate the recovered phone network.'
+fi
+
+if [ "$action" = check ]; then
+    printf 'SSD recovery archive verified and staged: %s\n' "$archive"
+    exit 0
+fi
+if present "$database"; then exit 0; fi
+
+for dir in nx-controller nx-wireguard; do
+    if [ ! -d "$system/$dir" ]; then
+        mkdir -m 700 -- "$system/$dir" || nx_fail "Cannot create destination: $dir."
+    fi
+done
+for item in $files; do
+    [ -f "$payload/$item" ] || continue
+    if ! present "$system/$item"; then
+        ln -T -- "$payload/$item" "$system/$item" || nx_fail "Cannot publish recovered file: $item."
+    fi
+done
+publish_config nx_controller
+publish_config nx_wireguard
+if present "$phone"; then
+    "$nx_controller" restore-phone-network -file "$phone" -apply ||
+        nx_fail 'Cannot restore the phone network.'
+    ubus call network reload >/dev/null ||
+        nx_fail 'Cannot reload the restored phone network.'
+fi
+# The database is the publication point. On interruption earlier, the next run
+# can validate and reuse files already linked from the same verified snapshot.
+sync || nx_fail 'Cannot flush restored files to eMMC.'
+ln -T -- "$payload/nx-controller/nx.db" "$database" || nx_fail 'Cannot publish the recovered NX database.'
+sync || nx_fail 'Cannot flush the recovered NX database to eMMC.'
+printf 'NX restored to eMMC from verified SSD archive %s.\n' "$archive"
+
+if [ "$action" = retry ]; then
+    # A restored server plan can depend on the phone interface. The controller
+    # provisions that interface and its services wait for server_ready.
+    controller_reloaded=1
+    "$system/init.d/nx-controller" reload || controller_reloaded=0
+    if [ "$wg_required" = 1 ] && ! "$system/init.d/nx-wireguard" running; then
+        "$system/init.d/nx-wireguard" reload || nx_fail 'Recovery completed, but WireGuard reload failed.'
+    fi
+    [ "$controller_reloaded" = 1 ] || nx_fail 'Recovery completed, but controller reload failed.'
+fi

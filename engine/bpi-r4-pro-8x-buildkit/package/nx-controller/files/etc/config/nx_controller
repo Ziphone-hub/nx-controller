@@ -10,6 +10,15 @@ config service 'registration'
 	option tls_cert ''
 	option tls_key ''
 
+config service 'enrollment'
+	# Uses IPv4 TCP 8446 on the WAN interface and accepts one-device invitations.
+	option enabled '0'
+    # Also accept requests that require approval in the administration panel.
+    option discovery_enabled '0'
+	option wan_network 'wan'
+	option tls_cert ''
+	option tls_key ''
+
 config service 'jobs'
 	option enabled '0'
 	option listen '10.250.0.1:8444'
@@ -32,3 +41,11 @@ config service 'admin'
 	# option luci_router_ca '/etc/nx-controller/netis-luci-ca.pem'
 	# Probe the visible devices through service WireGuard when the panel requests it.
 	# option probe_wireguard '0'
+	# Paired images configure the separate phone tunnel after restoring NX.
+	# Set wireguard_phone_auto to '0' to keep fully manual provisioning.
+	# option wireguard_phone_auto '0'
+	# Unpaired images can configure the separate nx_admin tunnel and firewall manually.
+	# The first non-loopback IPv4 listen address must also be reachable from 10.251.0.2.
+	# option wireguard_qr_endpoint 'vpn.example.test:51821'
+	# Enable after configuring registry-managed LuCI routing from nx_admin.
+	# option wireguard_qr_device_access '1'

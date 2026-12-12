@@ -5,17 +5,24 @@ set -euo pipefail
 source_dir="$1"
 destination="$2"
 command="${3:-nx-agent-register}"
+job_source=(
+    --include=/internal/wgconfig/ --include='/internal/wgconfig/*.go'
+    --include=/internal/jobclient/ --include='/internal/jobclient/*.go'
+    --include=/internal/jobapi/ --include=/internal/jobapi/protocol/
+    --include='/internal/jobapi/protocol/*.go'
+)
 case "$command" in
-    nx-agent-register) extra=() ;;
+    nx-agent-register)
+        [ -s "$source_dir/internal/wgconfig/plan.go" ] &&
+            [ -s "$source_dir/internal/jobclient/client.go" ] || exit 1
+        extra=("${job_source[@]}")
+        ;;
     nx-wireguard)
         [ -s "$source_dir/internal/wgconfig/plan.go" ] &&
             [ -s "$source_dir/internal/jobclient/client.go" ] &&
             [ -d "$source_dir/internal/wgupdate" ] || exit 1
         extra=(
-            --include=/internal/wgconfig/ --include='/internal/wgconfig/*.go'
-            --include=/internal/jobclient/ --include='/internal/jobclient/*.go'
-            --include=/internal/jobapi/ --include=/internal/jobapi/protocol/
-            --include='/internal/jobapi/protocol/*.go'
+            "${job_source[@]}"
             --include=/internal/wgupdate/ --include='/internal/wgupdate/*.go'
         )
         ;;

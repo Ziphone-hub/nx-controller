@@ -20,6 +20,9 @@ const (
 	Permit        = "permit"
 	Confirmed     = "confirmed"
 	RolledBack    = "rolled_back"
+	IssueLuCI     = "issue_luci"
+
+	maxLuCICSRSize = 1500
 )
 
 var (
@@ -33,6 +36,7 @@ type ChallengeRequest struct {
 	Operation string `json:"operation"`
 	JobID     string `json:"job_id,omitempty"`
 	Attempt   string `json:"attempt,omitempty"`
+	CSRPEM    string `json:"csr_pem,omitempty"`
 }
 
 type Challenge struct {
@@ -45,9 +49,20 @@ type ActionRequest struct {
 	Proof       string `json:"proof"`
 }
 
+type LuCICertificateResponse struct {
+	CertificatePEM string `json:"certificate_pem"`
+}
+
 func (request ChallengeRequest) Valid() bool {
 	mac, err := regprotocol.CanonicalMAC(request.MAC)
 	if err != nil || mac != request.MAC {
+		return false
+	}
+	if request.Operation == IssueLuCI {
+		return request.JobID == "" && request.Attempt == "" &&
+			len(request.CSRPEM) > 0 && len(request.CSRPEM) <= maxLuCICSRSize
+	}
+	if request.CSRPEM != "" {
 		return false
 	}
 	switch request.Operation {
@@ -94,6 +109,9 @@ func Proof(private *ecdh.PrivateKey, peer *ecdh.PublicKey, request ChallengeRequ
 	for _, field := range []string{request.MAC, request.Operation, request.JobID, request.Attempt} {
 		io.WriteString(mac, field)
 		mac.Write([]byte{0})
+	}
+	if request.Operation == IssueLuCI {
+		io.WriteString(mac, request.CSRPEM)
 	}
 	copy(proof[:], mac.Sum(nil))
 	return proof, nil

@@ -43,8 +43,9 @@
       <nav class="navigation" aria-label="Разделы панели" data-aria-i18n="sections">
         <button type="button" data-view="devices" data-i18n="devices" aria-current="page">Устройства</button>
         <button type="button" data-view="groups" data-i18n="groups">Группы</button>
-        <button type="button" data-view="registrations" data-i18n="registrations">Заявки</button>
+        <button id="registrations-nav" type="button" data-view="registrations" data-i18n="registrations">Заявки</button>
         <button type="button" data-view="jobs" data-i18n="jobs">Задания WireGuard</button>
+        <button type="button" data-view="admin-wireguard" data-i18n="phoneWireGuard">Доступ с iPhone</button>
         <button type="button" data-view="firmware" data-i18n="firmware">Перепрошивка</button>
         <button type="button" data-view="audit" data-i18n="audit">Журнал</button>
       </nav>
@@ -147,9 +148,17 @@
               <button id="open-registration-token" class="button secondary" type="button" data-i18n="rotateToken">Заменить токен</button>
             </div>
           </div>
-          <div class="surface">
-            <p id="registrations-message" class="table-message" role="status" hidden></p>
-            <ul id="registrations-list" class="resource-list"></ul>
+          <div class="registration-sections">
+            <section class="surface" aria-labelledby="discoveries-heading">
+              <h2 id="discoveries-heading" class="registration-heading" data-i18n="discoveredDevices">Допуск Netis</h2>
+              <p id="discoveries-message" class="table-message" role="status" hidden></p>
+              <ul id="discoveries-list" class="resource-list"></ul>
+            </section>
+            <section class="surface" aria-labelledby="registration-changes-heading">
+              <h2 id="registration-changes-heading" class="registration-heading" data-i18n="registrationChanges">Смена ключей</h2>
+              <p id="registrations-message" class="table-message" role="status" hidden></p>
+              <ul id="registrations-list" class="resource-list"></ul>
+            </section>
           </div>
         </section>
 
@@ -195,6 +204,39 @@
             </div>
             <p id="job-detail-message" class="table-message" role="status" hidden></p>
             <div id="job-detail" class="table-message" hidden></div>
+          </div>
+        </section>
+
+        <section id="admin-wireguard-view" aria-labelledby="admin-wireguard-title" hidden>
+          <div class="section-header">
+            <h1 id="admin-wireguard-title" tabindex="-1" data-i18n="phoneWireGuard">Доступ с iPhone</h1>
+            <button id="refresh-admin-wireguard" class="button secondary" type="button" data-i18n="refresh">Обновить</button>
+          </div>
+          <div class="surface wireguard-card">
+            <p id="admin-wireguard-message" class="message" role="status" hidden></p>
+            <p id="admin-wireguard-status" role="status" hidden></p>
+            <p id="admin-wireguard-address" class="wireguard-address" hidden>
+              <span data-i18n="phonePanelAddress">Панель по VPN</span>
+              <a id="admin-wireguard-panel-url" class="mono"></a>
+            </p>
+            <div id="admin-wireguard-routes" class="wireguard-routes" hidden>
+              <p class="wireguard-address">
+                <span data-i18n="phoneAllowedIPs">Разрешённые IP (Allowed IPs)</span>
+                <code id="admin-wireguard-allowed-ips" class="mono"></code>
+              </p>
+              <p id="admin-wireguard-edit" class="muted" data-i18n="phoneEditRoutes" hidden>В импортированном туннеле WireGuard откройте настройки узла, укажите эти адреса в поле «Разрешённые IP» и включите туннель заново.</p>
+              <p id="admin-wireguard-luci" class="muted" data-i18n="phoneOpenLuCI" hidden>Для доступа к роутеру в панели откройте «Устройства», нажмите «Управление» у нужного устройства, затем «Открыть LuCI в новой вкладке».</p>
+            </div>
+            <div id="admin-wireguard-actions" class="management-actions" hidden>
+              <button id="create-admin-wireguard" class="button primary" type="button" data-i18n="phoneCreateQR" hidden>Создать QR-код</button>
+              <button id="revoke-admin-wireguard" class="button danger" type="button" data-i18n="phoneRevoke" hidden>Отозвать доступ</button>
+            </div>
+            <div id="admin-wireguard-qr" class="wireguard-qr" hidden>
+              <p data-i18n="phoneImportQR">В WireGuard на iPhone нажмите «+» → «Создать из QR-кода», отсканируйте код и включите туннель. Затем откройте адрес панели в Safari.</p>
+              <img id="admin-wireguard-image" data-alt-i18n="phoneQRAlt" alt="QR-код профиля WireGuard для iPhone">
+              <p class="muted" data-i18n="phoneQRPrivate">QR-код содержит закрытый ключ. Отсканируйте его с этого экрана и не сохраняйте снимок.</p>
+              <button id="hide-admin-wireguard" class="button secondary" type="button" data-i18n="phoneHideQR">Скрыть QR-код</button>
+            </div>
           </div>
         </section>
 

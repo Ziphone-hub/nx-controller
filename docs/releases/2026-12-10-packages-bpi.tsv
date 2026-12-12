@@ -1,0 +1,343 @@
+package	scope	local_version	official_package	official_version	official_feed	status
+aeonsemi-as21xxx-firmware	rootfs	20260221-r1	aeonsemi-as21xxx-firmware	20261019-r3	base	official-newer
+amneziawg-tools	rootfs	3.1.20260812-r1				addon-source
+apk-mbedtls	rootfs	3.0.5-r3	apk-mbedtls	3.0.5-r3	base	equal
+base-files	rootfs	1~981c978eff	base-files	1718~981c978eff	target	board-source
+bind-dig	rootfs	9.20.29-r1	bind-dig	9.20.31-r1	packages	official-newer
+bind-libs	rootfs	9.20.29-r1	bind-libs	9.20.31-r1	packages	official-newer
+blkid	rootfs	2.41.5-r1	blkid	2.41.5-r1	base	equal
+block-mount	rootfs	2026.05.23~16718b6e-r1	block-mount	2026.05.23~16718b6e-r1	target	board-source
+bpirouter-base	rootfs	1.0.0-r6				board-source
+busybox	rootfs	1.37.0-r6	busybox	1.37.0-r6	base	board-source
+ca-bundle	rootfs	20260816-r1	ca-bundle	20260816-r2	base	official-newer
+cgi-io	rootfs	2026.07.21~31cb3c89-r1	cgi-io	2026.07.21~31cb3c89-r1	packages	equal
+chat	rootfs	2.5.2-r4	chat	2.5.2-r5	base	official-newer
+comgt	rootfs	0.32-r37	comgt	0.32-r37	target	board-source
+comgt-ncm	rootfs	0.32-r37	comgt-ncm	0.32-r37	target	board-source
+coreutils	rootfs	9.9-r2	coreutils	9.9-r2	packages	equal
+coreutils-base64	rootfs	9.9-r2	coreutils-base64	9.9-r2	packages	equal
+coreutils-stat	rootfs	9.9-r2	coreutils-stat	9.9-r2	packages	equal
+curl	rootfs	8.22.0-r1	curl	8.23.0-r1	packages	official-newer
+dnsmasq	rootfs	2.93-r1	dnsmasq	2.93-r4	base	official-newer
+dosfstools	rootfs	4.2-r4	dosfstools	4.2-r4	packages	equal
+dropbear	rootfs	2025.89-r3	dropbear	2025.89-r3	target	equal
+e2fsprogs	rootfs	1.47.3-r1	e2fsprogs	1.47.3-r1	base	equal
+eip197-mini-firmware	rootfs	20260221-r1	eip197-mini-firmware	20261019-r3	base	official-newer
+ethtool	rootfs	6.15-r1	ethtool	6.15-r1	base	equal
+f2fsck	rootfs	1.16.0-r4	f2fsck	1.16.0-r4	base	equal
+fdisk	rootfs	2.41.5-r1	fdisk	2.41.5-r1	base	equal
+firewall4	rootfs	2025.03.17~b6e51575-r3	firewall4	2025.03.17~b6e51575-r2	base	board-source
+fit-check-sign	rootfs	2025.10-r2	fit-check-sign	2025.10-r2	base	board-source
+fitblk	rootfs	2	fitblk	2	target	equal
+flock	rootfs	2.41.5-r1	flock	2.41.5-r1	base	equal
+fstools	rootfs	2026.05.23~16718b6e-r1	fstools	2026.05.23~16718b6e-r1	target	board-source
+fwtool	rootfs	2025.10.03~04cd252e-r1	fwtool	2025.10.03~04cd252e-r1	target	equal
+getrandom	rootfs	2025.10.30~6f78fa49-r1	getrandom	2025.10.30~6f78fa49-r1	base	equal
+hostapd-common	rootfs	2025.08.26~ca266cc2-r6	hostapd-common	2025.08.26~ca266cc2-r7	base	official-newer
+i2c-tools	rootfs	4.4-r2	i2c-tools	4.4-r2	packages	equal
+ip-full	rootfs	6.18.0-r2	ip-full	6.18.0-r2	base	equal
+ip6tables-nft	rootfs	1.8.10-r3	ip6tables-nft	1.8.10-r3	target	equal
+ipset	rootfs	7.24-r1	ipset	7.24-r1	base	equal
+iptables-mod-conntrack-extra	rootfs	1.8.10-r3	iptables-mod-conntrack-extra	1.8.10-r3	target	equal
+iptables-mod-ipopt	rootfs	1.8.10-r3	iptables-mod-ipopt	1.8.10-r3	target	equal
+iptables-nft	rootfs	1.8.10-r3	iptables-nft	1.8.10-r3	target	equal
+iw	rootfs	6.17-r1	iw	6.17-r1	base	equal
+iwinfo	rootfs	2026.05.26~66bdd1a0-r1	iwinfo	2026.11.28~c67b30a5-r1	base	official-newer
+jansson4	rootfs	2.14.1-r1	jansson4	2.14.1-r1	base	equal
+jq	rootfs	1.8.1-r2	jq	1.8.1-r2	packages	equal
+jshn	rootfs	2026.06.19~7dd12784-r1	jshn	2026.11.02~ff13b89e-r1	base	official-newer
+jsonfilter	rootfs	2026.03.16~b9034210-r1	jsonfilter	2026.03.16~b9034210-r1	base	equal
+kernel	rootfs	6.12.112~947b9c4f9960cdc46c2d0e7211702686-r1	kernel	6.12.112~f0a7348f9cb959e1bf4d0447669b031e-r1	target	local-kernel-abi
+kmod-amneziawg	rootfs	6.12.112.3.1.20261113.02-r1				local-kernel-abi
+kmod-cfg80211	rootfs	6.12.112.6.18.55-r2				local-kernel-abi
+kmod-crypto-acompress	rootfs	6.12.112-r1				local-kernel-abi
+kmod-crypto-aead	rootfs	6.12.112-r1				local-kernel-abi
+kmod-crypto-authenc	rootfs	6.12.112-r1				local-kernel-abi
+kmod-crypto-ccm	rootfs	6.12.112-r1				local-kernel-abi
+kmod-crypto-cmac	rootfs	6.12.112-r1				local-kernel-abi
+kmod-crypto-crc32c	rootfs	6.12.112-r1				local-kernel-abi
+kmod-crypto-ctr	rootfs	6.12.112-r1				local-kernel-abi
+kmod-crypto-des	rootfs	6.12.112-r1				local-kernel-abi
+kmod-crypto-gcm	rootfs	6.12.112-r1				local-kernel-abi
+kmod-crypto-geniv	rootfs	6.12.112-r1				local-kernel-abi
+kmod-crypto-gf128	rootfs	6.12.112-r1				local-kernel-abi
+kmod-crypto-ghash	rootfs	6.12.112-r1				local-kernel-abi
+kmod-crypto-hash	rootfs	6.12.112-r1				local-kernel-abi
+kmod-crypto-hmac	rootfs	6.12.112-r1				local-kernel-abi
+kmod-crypto-hw-safexcel	rootfs	6.12.112-r1				local-kernel-abi
+kmod-crypto-kpp	rootfs	6.12.112-r1				local-kernel-abi
+kmod-crypto-lib-chacha20	rootfs	6.12.112-r1				local-kernel-abi
+kmod-crypto-lib-chacha20poly1305	rootfs	6.12.112-r1				local-kernel-abi
+kmod-crypto-lib-curve25519	rootfs	6.12.112-r1				local-kernel-abi
+kmod-crypto-lib-poly1305	rootfs	6.12.112-r1				local-kernel-abi
+kmod-crypto-manager	rootfs	6.12.112-r1				local-kernel-abi
+kmod-crypto-md5	rootfs	6.12.112-r1				local-kernel-abi
+kmod-crypto-null	rootfs	6.12.112-r1				local-kernel-abi
+kmod-crypto-rng	rootfs	6.12.112-r1				local-kernel-abi
+kmod-crypto-seqiv	rootfs	6.12.112-r1				local-kernel-abi
+kmod-crypto-sha1	rootfs	6.12.112-r1				local-kernel-abi
+kmod-crypto-sha256	rootfs	6.12.112-r1				local-kernel-abi
+kmod-crypto-sha3	rootfs	6.12.112-r1				local-kernel-abi
+kmod-crypto-sha512	rootfs	6.12.112-r1				local-kernel-abi
+kmod-dsa	rootfs	6.12.112-r1				local-kernel-abi
+kmod-dsa-mxl862xx	rootfs	6.12.112-r1				local-kernel-abi
+kmod-eeprom-at24	rootfs	6.12.112-r1				local-kernel-abi
+kmod-fs-exfat	rootfs	6.12.112-r1				local-kernel-abi
+kmod-fs-ext4	rootfs	6.12.112-r1				local-kernel-abi
+kmod-fs-ntfs3	rootfs	6.12.112-r1				local-kernel-abi
+kmod-fs-vfat	rootfs	6.12.112-r1				local-kernel-abi
+kmod-gpio-button-hotplug	rootfs	6.12.112-r5				local-kernel-abi
+kmod-hwmon-core	rootfs	6.12.112-r1				local-kernel-abi
+kmod-hwmon-pwmfan	rootfs	6.12.112-r1				local-kernel-abi
+kmod-i2c-core	rootfs	6.12.112-r1				local-kernel-abi
+kmod-i2c-mux	rootfs	6.12.112-r1				local-kernel-abi
+kmod-i2c-mux-pca954x	rootfs	6.12.112-r1				local-kernel-abi
+kmod-ifb	rootfs	6.12.112-r1				local-kernel-abi
+kmod-ip6tables	rootfs	6.12.112-r1				local-kernel-abi
+kmod-ipt-conntrack	rootfs	6.12.112-r1				local-kernel-abi
+kmod-ipt-conntrack-extra	rootfs	6.12.112-r1				local-kernel-abi
+kmod-ipt-core	rootfs	6.12.112-r1				local-kernel-abi
+kmod-ipt-ipopt	rootfs	6.12.112-r1				local-kernel-abi
+kmod-ipt-ipset	rootfs	6.12.112-r1				local-kernel-abi
+kmod-leds-gpio	rootfs	6.12.112-r1				local-kernel-abi
+kmod-lib-crc-ccitt	rootfs	6.12.112-r1				local-kernel-abi
+kmod-lib-crc-itu-t	rootfs	6.12.112-r1				local-kernel-abi
+kmod-lib-crc16	rootfs	6.12.112-r1				local-kernel-abi
+kmod-lib-crc32c	rootfs	6.12.112-r1				local-kernel-abi
+kmod-lib-lzo	rootfs	6.12.112-r1				local-kernel-abi
+kmod-libphy	rootfs	6.12.112-r1				local-kernel-abi
+kmod-mac80211	rootfs	6.12.112.6.18.55-r2				local-kernel-abi
+kmod-mdio-devres	rootfs	6.12.112-r1				local-kernel-abi
+kmod-mii	rootfs	6.12.112-r1				local-kernel-abi
+kmod-mt76-connac	rootfs	6.12.112.2026.03.19~39c960c3-r3				local-kernel-abi
+kmod-mt76-core	rootfs	6.12.112.2026.03.19~39c960c3-r3				local-kernel-abi
+kmod-mt7996-233-firmware	rootfs	6.12.112.2026.03.19~39c960c3-r3				local-kernel-abi
+kmod-mt7996-firmware	rootfs	6.12.112.2026.03.19~39c960c3-r3				local-kernel-abi
+kmod-mt7996-firmware-common	rootfs	6.12.112.2026.03.19~39c960c3-r3				local-kernel-abi
+kmod-mt7996e	rootfs	6.12.112.2026.03.19~39c960c3-r3				local-kernel-abi
+kmod-net-selftests	rootfs	6.12.112-r1				local-kernel-abi
+kmod-nf-conncount	rootfs	6.12.112-r1				local-kernel-abi
+kmod-nf-conntrack	rootfs	6.12.112-r1				local-kernel-abi
+kmod-nf-conntrack-netlink	rootfs	6.12.112-r1				local-kernel-abi
+kmod-nf-conntrack6	rootfs	6.12.112-r1				local-kernel-abi
+kmod-nf-flow	rootfs	6.12.112-r1				local-kernel-abi
+kmod-nf-ipt	rootfs	6.12.112-r1				local-kernel-abi
+kmod-nf-ipt6	rootfs	6.12.112-r1				local-kernel-abi
+kmod-nf-log	rootfs	6.12.112-r1				local-kernel-abi
+kmod-nf-log6	rootfs	6.12.112-r1				local-kernel-abi
+kmod-nf-nat	rootfs	6.12.112-r1				local-kernel-abi
+kmod-nf-reject	rootfs	6.12.112-r1				local-kernel-abi
+kmod-nf-reject6	rootfs	6.12.112-r1				local-kernel-abi
+kmod-nf-socket	rootfs	6.12.112-r1				local-kernel-abi
+kmod-nf-tproxy	rootfs	6.12.112-r1				local-kernel-abi
+kmod-nfnetlink	rootfs	6.12.112-r1				local-kernel-abi
+kmod-nft-compat	rootfs	6.12.112-r1				local-kernel-abi
+kmod-nft-core	rootfs	6.12.112-r1				local-kernel-abi
+kmod-nft-fib	rootfs	6.12.112-r1				local-kernel-abi
+kmod-nft-nat	rootfs	6.12.112-r1				local-kernel-abi
+kmod-nft-offload	rootfs	6.12.112-r1				local-kernel-abi
+kmod-nft-socket	rootfs	6.12.112-r1				local-kernel-abi
+kmod-nft-tproxy	rootfs	6.12.112-r1				local-kernel-abi
+kmod-nls-base	rootfs	6.12.112-r1				local-kernel-abi
+kmod-nls-cp437	rootfs	6.12.112-r1				local-kernel-abi
+kmod-nls-iso8859-1	rootfs	6.12.112-r1				local-kernel-abi
+kmod-nls-utf8	rootfs	6.12.112-r1				local-kernel-abi
+kmod-nvme	rootfs	6.12.112-r1				local-kernel-abi
+kmod-phy-aeonsemi-as21xxx	rootfs	6.12.112-r1				local-kernel-abi
+kmod-phy-aquantia	rootfs	6.12.112-r1				local-kernel-abi
+kmod-phylink	rootfs	6.12.112-r1				local-kernel-abi
+kmod-ppp	rootfs	6.12.112-r1				local-kernel-abi
+kmod-pppoe	rootfs	6.12.112-r1				local-kernel-abi
+kmod-pppox	rootfs	6.12.112-r1				local-kernel-abi
+kmod-regmap-core	rootfs	6.12.112-r1				local-kernel-abi
+kmod-regmap-i2c	rootfs	6.12.112-r1				local-kernel-abi
+kmod-rtc-pcf8563	rootfs	6.12.112-r1				local-kernel-abi
+kmod-sched-cake	rootfs	6.12.112-r1				local-kernel-abi
+kmod-sched-core	rootfs	6.12.112-r1				local-kernel-abi
+kmod-scsi-core	rootfs	6.12.112-r1				local-kernel-abi
+kmod-sfp	rootfs	6.12.112-r1				local-kernel-abi
+kmod-slhc	rootfs	6.12.112-r1				local-kernel-abi
+kmod-udptunnel4	rootfs	6.12.112-r1				local-kernel-abi
+kmod-udptunnel6	rootfs	6.12.112-r1				local-kernel-abi
+kmod-usb-acm	rootfs	6.12.112-r1				local-kernel-abi
+kmod-usb-common	rootfs	6.12.112-r1				local-kernel-abi
+kmod-usb-core	rootfs	6.12.112-r1				local-kernel-abi
+kmod-usb-net	rootfs	6.12.112-r1				local-kernel-abi
+kmod-usb-net-asix-ax88179	rootfs	6.12.112-r1				local-kernel-abi
+kmod-usb-net-cdc-ether	rootfs	6.12.112-r1				local-kernel-abi
+kmod-usb-net-cdc-ncm	rootfs	6.12.112-r1				local-kernel-abi
+kmod-usb-net-huawei-cdc-ncm	rootfs	6.12.112-r1				local-kernel-abi
+kmod-usb-net-qmi-wwan	rootfs	6.12.112-r1				local-kernel-abi
+kmod-usb-net-rndis	rootfs	6.12.112-r1				local-kernel-abi
+kmod-usb-net-rtl8152	rootfs	6.12.112-r1				local-kernel-abi
+kmod-usb-serial	rootfs	6.12.112-r1				local-kernel-abi
+kmod-usb-serial-ch341	rootfs	6.12.112-r1				local-kernel-abi
+kmod-usb-serial-cp210x	rootfs	6.12.112-r1				local-kernel-abi
+kmod-usb-serial-ftdi	rootfs	6.12.112-r1				local-kernel-abi
+kmod-usb-serial-option	rootfs	6.12.112-r1				local-kernel-abi
+kmod-usb-serial-pl2303	rootfs	6.12.112-r1				local-kernel-abi
+kmod-usb-serial-wwan	rootfs	6.12.112-r1				local-kernel-abi
+kmod-usb-storage	rootfs	6.12.112-r1				local-kernel-abi
+kmod-usb-storage-uas	rootfs	6.12.112-r1				local-kernel-abi
+kmod-usb-wdm	rootfs	6.12.112-r1				local-kernel-abi
+kmod-usb-xhci-hcd	rootfs	6.12.112-r1				local-kernel-abi
+kmod-usb-xhci-mtk	rootfs	6.12.112-r1				local-kernel-abi
+kmod-usb3	rootfs	6.12.112-r1				local-kernel-abi
+kmod-wireguard	rootfs	6.12.112-r1				local-kernel-abi
+kmod-zram	rootfs	6.12.112-r1				local-kernel-abi
+libatomic1	rootfs	14.3.0-r5	libatomic1	14.3.0-r5	target	equal
+libblkid1	rootfs	2.41.5-r1	libblkid1	2.41.5-r1	base	equal
+libblobmsg-json20260213	rootfs	2026.06.19~7dd12784-r1	libblobmsg-json20260213	2026.11.02~ff13b89e-r1	base	official-newer
+libbpf1	rootfs	1.6.2-r1	libbpf1	1.6.2-r1	base	equal
+libc	rootfs	1.2.5-r5	libc	1.2.5-r5	target	board-source
+libcomerr0	rootfs	1.47.3-r1	libcomerr0	1.47.3-r1	base	equal
+libcurl4	rootfs	8.22.0-r1	libcurl4	8.23.0-r1	packages	official-newer
+libe2p2	rootfs	1.47.3-r1	libe2p2	1.47.3-r1	base	equal
+libelf1	rootfs	0.192-r1	libelf1	0.192-r1	base	equal
+libevdev	rootfs	1.13.4-r1	libevdev	1.13.4-r1	packages	equal
+libext2fs2	rootfs	1.47.3-r1	libext2fs2	1.47.3-r1	base	equal
+libf2fs6	rootfs	1.16.0-r4	libf2fs6	1.16.0-r4	base	equal
+libfdisk1	rootfs	2.41.5-r1	libfdisk1	2.41.5-r1	base	equal
+libgcc1	rootfs	14.3.0-r5	libgcc1	14.3.0-r5	target	board-source
+libi2c	rootfs	4.4-r2	libi2c	4.4-r2	packages	equal
+libipset13	rootfs	7.24-r1	libipset13	7.24-r1	base	equal
+libiptext-nft0	rootfs	1.8.10-r3	libiptext-nft0	1.8.10-r3	target	equal
+libiptext0	rootfs	1.8.10-r3	libiptext0	1.8.10-r3	target	equal
+libiptext6-0	rootfs	1.8.10-r3	libiptext6-0	1.8.10-r3	target	equal
+libiwinfo-data	rootfs	2026.05.26~66bdd1a0-r1	libiwinfo-data	2026.11.28~c67b30a5-r1	base	official-newer
+libiwinfo20230701	rootfs	2026.05.26~66bdd1a0-r1	libiwinfo20230701	2026.11.28~c67b30a5-r1	base	official-newer
+libjson-c5	rootfs	0.18-r1	libjson-c5	0.18-r1	base	equal
+libjson-script20260213	rootfs	2026.06.19~7dd12784-r1	libjson-script20260213	2026.11.02~ff13b89e-r1	base	official-newer
+libkmod	rootfs	32-r1	libkmod	32-r1	packages	equal
+liblucihttp-ucode	rootfs	2023.03.15~9b5b683f-r1	liblucihttp-ucode	2023.03.15~9b5b683f-r1	luci	equal
+liblucihttp0	rootfs	2023.03.15~9b5b683f-r1	liblucihttp0	2023.03.15~9b5b683f-r1	luci	equal
+libmbedtls21	rootfs	3.6.7-r1	libmbedtls21	3.6.8-r1	base	official-newer
+libmnl0	rootfs	1.0.5-r1	libmnl0	1.0.5-r1	base	equal
+libmount1	rootfs	2.41.5-r1	libmount1	2.41.5-r1	base	equal
+libncurses6	rootfs	6.4-r3	libncurses6	6.4-r3	base	equal
+libnftnl11	rootfs	1.3.1-r1	libnftnl11	1.3.1-r1	base	equal
+libnghttp2-14	rootfs	1.70.0-r1	libnghttp2-14	1.70.0-r1	packages	equal
+libnl-tiny1	rootfs	2025.12.02~40493a65-r1	libnl-tiny1	2025.12.02~40493a65-r1	base	equal
+libopenssl-conf	rootfs	3.5.9-r1	libopenssl-conf	3.5.9-r1	base	equal
+libopenssl-legacy	rootfs	3.5.9-r1	libopenssl-legacy	3.5.9-r1	base	equal
+libopenssl3	rootfs	3.5.9-r1	libopenssl3	3.5.9-r1	base	equal
+libparted	rootfs	3.6-r2	libparted	3.6-r2	packages	equal
+libpci	rootfs	3.14.0-r2	libpci	3.14.0-r2	packages	equal
+libpthread	rootfs	1.2.5-r5	libpthread	1.2.5-r5	target	equal
+libreadline8	rootfs	8.3-r1	libreadline8	8.3-r1	base	equal
+librt	rootfs	1.2.5-r5	librt	1.2.5-r5	target	equal
+libsensors5	rootfs	3.6.2-r6	libsensors5	3.6.2-r6	packages	equal
+libsmartcols1	rootfs	2.41.5-r1	libsmartcols1	2.41.5-r1	base	equal
+libss2	rootfs	1.47.3-r1	libss2	1.47.3-r1	base	equal
+libsysfs2	rootfs	2.1.0-r4	libsysfs2	2.1.0-r4	base	equal
+libubox20260213	rootfs	2026.06.19~7dd12784-r1	libubox20260213	2026.11.02~ff13b89e-r1	base	official-newer
+libubus20251202	rootfs	2026.06.28~24864e78-r2	libubus20251202	2026.06.28~24864e78-r2	base	equal
+libuci20250120	rootfs	2025.12.02~66127cd7-r1	libuci20250120	2025.12.02~66127cd7-r1	base	equal
+libuclient20201210	rootfs	2026.06.07~daad21fa-r1	libuclient20201210	2026.06.07~daad21fa-r1	base	equal
+libucode20230711	rootfs	2026.01.16~85922056-r2	libucode20230711	2026.07.09~b885dd0f-r3	base	official-newer
+libudebug	rootfs	2026.01.16~875e1a7a	libudebug	2026.01.16~875e1a7a	base	equal
+libudev-zero	rootfs	1.0.4-r1	libudev-zero	1.0.4-r1	packages	equal
+liburcu	rootfs	0.15.5-r1	liburcu	0.15.5-r1	packages	equal
+libusb-1.0-0	rootfs	1.0.29-r1	libusb-1.0-0	1.0.29-r1	base	equal
+libustream-mbedtls20201210	rootfs	2026.03.01~99f1c0db-r1	libustream-mbedtls20201210	2026.03.01~99f1c0db-r1	base	equal
+libuuid1	rootfs	2.41.5-r1	libuuid1	2.41.5-r1	base	equal
+libuv1	rootfs	1.48.0-r1	libuv1	1.48.0-r1	packages	equal
+libxtables12	rootfs	1.8.10-r3	libxtables12	1.8.10-r3	target	equal
+lm-sensors	rootfs	3.6.2-r6	lm-sensors	3.6.2-r6	packages	equal
+logd	rootfs	2025.10.30~6f78fa49-r1	logd	2025.10.30~6f78fa49-r1	base	equal
+lsblk	rootfs	2.41.5-r1	lsblk	2.41.5-r1	base	equal
+luci	rootfs	26.288.56989~75a306d	luci	26.339.72443~397a3fe	luci	official-newer
+luci-app-firewall	rootfs	26.288.56989~75a306d	luci-app-firewall	26.339.72443~397a3fe	luci	official-newer
+luci-app-mwan3	rootfs	26.288.56989~75a306d	luci-app-mwan3	26.339.72443~397a3fe	luci	official-newer
+luci-app-nx-controller	rootfs	0.1.0-r2				not-in-official-indexes
+luci-app-package-manager	rootfs	26.288.56989~75a306d	luci-app-package-manager	26.339.72443~397a3fe	luci	official-newer
+luci-app-podkop	rootfs	0.7.24-r1				addon-source
+luci-base	rootfs	26.288.56989~75a306d	luci-base	26.339.72443~397a3fe	luci	official-newer
+luci-i18n-amneziawg-ru	rootfs	26.323.52212~86f89bc				addon-source
+luci-i18n-base-ru	rootfs	26.288.56989~75a306d	luci-i18n-base-ru	26.339.72443~397a3fe	luci	official-newer
+luci-i18n-firewall-ru	rootfs	26.288.56989~75a306d	luci-i18n-firewall-ru	26.339.72443~397a3fe	luci	official-newer
+luci-i18n-mwan3-ru	rootfs	26.288.56989~75a306d	luci-i18n-mwan3-ru	26.339.72443~397a3fe	luci	official-newer
+luci-i18n-package-manager-ru	rootfs	26.288.56989~75a306d	luci-i18n-package-manager-ru	26.339.72443~397a3fe	luci	official-newer
+luci-i18n-podkop-ru	rootfs	0.261204.52023				addon-source
+luci-lib-uqr	rootfs	26.288.56989~75a306d	luci-lib-uqr	26.339.72443~397a3fe	luci	official-newer
+luci-light	rootfs	26.288.56989~75a306d	luci-light	26.339.72443~397a3fe	luci	official-newer
+luci-mod-admin-full	rootfs	26.288.56989~75a306d	luci-mod-admin-full	26.339.72443~397a3fe	luci	official-newer
+luci-mod-network	rootfs	26.288.56989~75a306d	luci-mod-network	26.339.72443~397a3fe	luci	official-newer
+luci-mod-status	rootfs	26.288.56989~75a306d	luci-mod-status	26.339.72443~397a3fe	luci	official-newer
+luci-mod-system	rootfs	26.288.56989~75a306d	luci-mod-system	26.339.72443~397a3fe	luci	official-newer
+luci-proto-amneziawg	rootfs	3.1.1-r2				addon-source
+luci-proto-ipv6	rootfs	26.288.56989~75a306d	luci-proto-ipv6	26.339.72443~397a3fe	luci	official-newer
+luci-proto-ppp	rootfs	26.288.56989~75a306d	luci-proto-ppp	26.339.72443~397a3fe	luci	official-newer
+luci-proto-wireguard	rootfs	26.288.56989~75a306d	luci-proto-wireguard	26.339.72443~397a3fe	luci	official-newer
+luci-ssl	rootfs	26.288.56989~75a306d	luci-ssl	26.339.72443~397a3fe	luci	official-newer
+luci-theme-bootstrap	rootfs	26.288.56989~75a306d	luci-theme-bootstrap	26.339.72443~397a3fe	luci	official-newer
+mkf2fs	rootfs	1.16.0-r4	mkf2fs	1.16.0-r4	base	equal
+mmc-utils	rootfs	2024.03.05~e1281d4d-r1	mmc-utils	2024.03.05~e1281d4d-r1	packages	equal
+mt7988-wo-firmware	rootfs	20260221-r1	mt7988-wo-firmware	20261019-r3	base	official-newer
+mtd	rootfs	27	mtd	27	target	equal
+mwan3	rootfs	2.12.0-r3	mwan3	2.12.0-r3	packages	board-source
+netifd	rootfs	2026.02.26~cbb83a18-r2	netifd	2026.02.26~cbb83a18-r2	base	board-source
+nftables-json	rootfs	1.1.6-r2	nftables-json	1.1.6-r2	base	equal
+nx-backup	rootfs	0.1.0-r7				not-in-official-indexes
+nx-controller	rootfs	0.3.0-r18				not-in-official-indexes
+nx-wireguard-openwrt	rootfs	0.3.0-r8				not-in-official-indexes
+odhcp6c	rootfs	2026.06.27~10a52220-r3	odhcp6c	2026.06.27~10a52220-r3	base	equal
+odhcpd-ipv6only	rootfs	2026.06.29~5d7be43f-r1	odhcpd-ipv6only	2026.06.29~5d7be43f-r1	base	equal
+openwrt-keyring	rootfs	2025.12.10~f0670054-r1	openwrt-keyring	2025.12.10~f0670054-r1	base	equal
+parted	rootfs	3.6-r2	parted	3.6-r2	packages	equal
+pciids	rootfs	0.407-r1	pciids	0.407-r1	packages	equal
+pciutils	rootfs	3.14.0-r2	pciutils	3.14.0-r2	packages	equal
+podkop	rootfs	0.7.24-r1				addon-source
+podkop-engine-full	rootfs	1.14.6-r30				addon-source
+ppp	rootfs	2.5.2-r4	ppp	2.5.2-r5	base	official-newer
+ppp-mod-pppoe	rootfs	2.5.2-r4	ppp-mod-pppoe	2.5.2-r5	base	official-newer
+procd	rootfs	2026.03.13~58eb263d-r1	procd	2026.03.13~58eb263d-r1	base	equal
+procd-seccomp	rootfs	2026.03.13~58eb263d-r1	procd-seccomp	2026.03.13~58eb263d-r1	base	equal
+procd-ujail	rootfs	2026.03.13~58eb263d-r1	procd-ujail	2026.03.13~58eb263d-r1	base	equal
+px5g-mbedtls	rootfs	11	px5g-mbedtls	13	base	official-newer
+r8152-firmware	rootfs	20260221-r1	r8152-firmware	20261019-r3	base	official-newer
+resolveip	rootfs	2	resolveip	2	base	equal
+rpcd	rootfs	2026.10.04~d99f703e-r1	rpcd	2026.10.04~d99f703e-r1	base	equal
+rpcd-mod-file	rootfs	2026.10.04~d99f703e-r1	rpcd-mod-file	2026.10.04~d99f703e-r1	base	equal
+rpcd-mod-iwinfo	rootfs	2026.10.04~d99f703e-r1	rpcd-mod-iwinfo	2026.10.04~d99f703e-r1	base	equal
+rpcd-mod-luci	rootfs	20240305-r1	rpcd-mod-luci	20240305-r1	luci	equal
+rpcd-mod-rrdns	rootfs	20170710	rpcd-mod-rrdns	20170710	luci	equal
+rpcd-mod-ucode	rootfs	2026.10.04~d99f703e-r1	rpcd-mod-ucode	2026.10.04~d99f703e-r1	base	equal
+sqm-scripts	rootfs	1.7.2-r1	sqm-scripts	1.7.2-r1	packages	board-source
+sysfsutils	rootfs	2.1.0-r4	sysfsutils	2.1.0-r4	base	equal
+tc-tiny	rootfs	6.18.0-r2	tc-tiny	6.18.0-r2	base	equal
+terminfo	rootfs	6.4-r3	terminfo	6.4-r3	base	equal
+ubi-utils	rootfs	2.3.0-r1	ubi-utils	2.3.0-r1	target	equal
+uboot-envtools	rootfs	2025.10-r2	uboot-envtools	2025.10-r2	target	board-source
+ubox	rootfs	2025.10.30~6f78fa49-r1	ubox	2025.10.30~6f78fa49-r1	base	equal
+ubus	rootfs	2026.06.28~24864e78-r2	ubus	2026.06.28~24864e78-r2	base	equal
+ubusd	rootfs	2026.06.28~24864e78-r2	ubusd	2026.06.28~24864e78-r2	base	equal
+uci	rootfs	2025.12.02~66127cd7-r1	uci	2025.12.02~66127cd7-r1	base	equal
+uclient-fetch	rootfs	2026.06.07~daad21fa-r1	uclient-fetch	2026.06.07~daad21fa-r1	base	equal
+ucode	rootfs	2026.01.16~85922056-r2	ucode	2026.07.09~b885dd0f-r3	base	official-newer
+ucode-mod-digest	rootfs	2026.01.16~85922056-r2	ucode-mod-digest	2026.07.09~b885dd0f-r3	base	official-newer
+ucode-mod-fs	rootfs	2026.01.16~85922056-r2	ucode-mod-fs	2026.07.09~b885dd0f-r3	base	official-newer
+ucode-mod-html	rootfs	1	ucode-mod-html	1	luci	equal
+ucode-mod-log	rootfs	2026.01.16~85922056-r2	ucode-mod-log	2026.07.09~b885dd0f-r3	base	official-newer
+ucode-mod-math	rootfs	2026.01.16~85922056-r2	ucode-mod-math	2026.07.09~b885dd0f-r3	base	official-newer
+ucode-mod-nl80211	rootfs	2026.01.16~85922056-r2	ucode-mod-nl80211	2026.07.09~b885dd0f-r3	base	official-newer
+ucode-mod-rtnl	rootfs	2026.01.16~85922056-r2	ucode-mod-rtnl	2026.07.09~b885dd0f-r3	base	official-newer
+ucode-mod-ubus	rootfs	2026.01.16~85922056-r2	ucode-mod-ubus	2026.07.09~b885dd0f-r3	base	official-newer
+ucode-mod-uci	rootfs	2026.01.16~85922056-r2	ucode-mod-uci	2026.07.09~b885dd0f-r3	base	official-newer
+ucode-mod-uloop	rootfs	2026.01.16~85922056-r2	ucode-mod-uloop	2026.07.09~b885dd0f-r3	base	official-newer
+uhttpd	rootfs	2026.08.24~373145f7-r1	uhttpd	2026.11.05~93b05e0b-r1	base	official-newer
+uhttpd-mod-ubus	rootfs	2026.08.24~373145f7-r1	uhttpd-mod-ubus	2026.11.05~93b05e0b-r1	base	official-newer
+uqmi	rootfs	2025.07.30~7914da43-r3	uqmi	2025.07.30~7914da43-r2	target	board-source
+urandom-seed	rootfs	3	urandom-seed	3	base	equal
+urngd	rootfs	2025.10.03~f17e33d9-r1	urngd	2025.10.03~f17e33d9-r1	base	equal
+usb-modeswitch	rootfs	2025.10.04~9b4d0a6e-r1	usb-modeswitch	2025.10.04~9b4d0a6e-r1	base	equal
+usbids	rootfs	0.407-r1	usbids	0.407-r1	packages	equal
+usbutils	rootfs	019-r1	usbutils	019-r1	packages	equal
+usign	rootfs	2025.10.03~c4c72b1b-r1	usign	2025.10.03~c4c72b1b-r1	base	equal
+wifi-scripts	rootfs	1.0-r2	wifi-scripts	1.0-r1	base	board-source
+wireguard-tools	rootfs	1.0.20260223-r1	wireguard-tools	1.0.20260223-r1	base	equal
+wireless-regdb	rootfs	2026.09.03-r1	wireless-regdb	2026.09.03-r1	base	equal
+wpad-openssl	rootfs	2025.08.26~ca266cc2-r6	wpad-openssl	2025.08.26~ca266cc2-r7	base	official-newer
+wwan	rootfs	2019.04.29-r6	wwan	2019.04.29-r6	base	equal
+xtables-nft	rootfs	1.8.10-r3	xtables-nft	1.8.10-r3	target	equal
+zlib	rootfs	1.3.1-r1	zlib	1.3.2-r2	base	official-newer

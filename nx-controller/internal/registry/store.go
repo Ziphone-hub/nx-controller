@@ -28,7 +28,7 @@ var (
 )
 
 const (
-	schemaVersion = 6
+	schemaVersion = 10
 	applicationID = 0x4e584354 // NXCT
 )
 
@@ -193,6 +193,26 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	}
 	if version < 6 {
 		if err := createFirmwareSchema(ctx, tx); err != nil {
+			return err
+		}
+	}
+	if version < 7 {
+		if err := createEnrollmentSchema(ctx, tx); err != nil {
+			return err
+		}
+	}
+	if version < 8 {
+		if err := createDiscoverySchema(ctx, tx); err != nil {
+			return err
+		}
+	}
+	if version < 9 {
+		if err := createDiscoveryReplacementSchema(ctx, tx); err != nil {
+			return err
+		}
+	}
+	if version < 10 {
+		if err := createReleasedPeerSchema(ctx, tx); err != nil {
 			return err
 		}
 	}

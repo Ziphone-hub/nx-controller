@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"time"
 
 	"nx-controller/internal/jobapi"
@@ -25,6 +26,8 @@ func runWireGuardJobServer(ctx context.Context, args []string) error {
 	listen := flags.String("listen", "", "service WireGuard HTTPS IP:PORT")
 	certPath := flags.String("tls-cert", "", "PEM certificate chain")
 	keyPath := flags.String("tls-key", "", "PEM private key")
+	luciCA := flags.String("luci-ca-file", "/etc/nx-controller/ca.pem", "optional public LuCI issuing CA")
+	luciKey := flags.String("luci-ca-key", "/etc/nx-controller/ca.key", "optional private LuCI issuing key")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -51,6 +54,7 @@ func runWireGuardJobServer(ctx context.Context, args []string) error {
 	if leaf.VerifyHostname(serviceIP.String()) != nil || now.Before(leaf.NotBefore) || now.After(leaf.NotAfter) {
 		return fmt.Errorf("job HTTPS certificate must be valid for %s", serviceIP)
 	}
+	luciIssuer := loadLocalLuCIIssuer(*luciCA, *luciKey, now)
 	openCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	store, err := openExistingRegistry(openCtx, *path)
@@ -66,7 +70,7 @@ func runWireGuardJobServer(ctx context.Context, args []string) error {
 	}
 	defer listener.Close()
 	server := &http.Server{
-		Handler: jobapi.New(store), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
+		Handler: jobapi.New(store, luciIssuer), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 4096,
 		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{tlsPair}},
 		ErrorLog:  log.New(io.Discard, "", 0),
@@ -82,4 +86,17 @@ func runWireGuardJobServer(ctx context.Context, args []string) error {
 		defer stop()
 		return server.Shutdown(shutdown)
 	}
+}
+
+func loadLocalLuCIIssuer(certPath, keyPath string, now time.Time) *jobapi.LuCIIssuer {
+	info, err := os.Lstat(certPath)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o022 != 0 || !privateFile(keyPath) {
+		return nil
+	}
+	pair, err := tls.LoadX509KeyPair(certPath, keyPath)
+	if err != nil {
+		return nil
+	}
+	issuer, _ := jobapi.NewLuCIIssuer(pair, now)
+	return issuer
 }

@@ -146,6 +146,7 @@ esac
 	t.Setenv("PATH", binDir)
 	allArgs := []string{"status", "-plan", path, "-wan-if", wan.Interface, "-wan-gateway", wan.Gateway}
 	up := fmt.Sprintf(`[{"ifname":"nxsvc","ifalias":%q,"flags":["UP","LOWER_UP"]}]`, alias)
+	underlayRule := fmt.Sprintf(`{"priority":10,"src":"all","fwmark":%q,"table":"250"}`, wgconfig.Mark)
 	tests := []struct {
 		name        string
 		links       string
@@ -153,9 +154,9 @@ esac
 		policyRules string
 		code        int
 	}{
-		{"owned and up", up, wan.Interface, `[{"priority":10,"src":"all","fwmark":"0x4e580007","table":"250"},{"priority":11,"src":"all","dst":"10.250.0.1","table":"251"}]`, 0},
-		{"missing own policy", up, wan.Interface, `[{"priority":10,"src":"all","fwmark":"0x4e580007","table":"250"}]`, 4},
-		{"misleading priority", up, wan.Interface, `[{"priority":10,"src":"all","fwmark":"0x4e580007","table":"250"},{"priority":11,"src":"192.0.2.9","dst":"10.250.0.1","table":"251"}]`, 4},
+		{"owned and up", up, wan.Interface, `[` + underlayRule + `,{"priority":11,"src":"all","dst":"10.250.0.1","table":"251"}]`, 0},
+		{"missing own policy", up, wan.Interface, `[` + underlayRule + `]`, 4},
+		{"misleading priority", up, wan.Interface, `[` + underlayRule + `,{"priority":11,"src":"192.0.2.9","dst":"10.250.0.1","table":"251"}]`, 4},
 		{"absent", `[{"ifname":"lo","flags":["UP"]}]`, wan.Interface, "", 3},
 		{"foreign", `[{"ifname":"nxsvc","flags":["UP"]}]`, wan.Interface, "", 4},
 		{"down", fmt.Sprintf(`[{"ifname":"nxsvc","ifalias":%q,"flags":["LOWER_UP"]}]`, alias), wan.Interface, "", 4},

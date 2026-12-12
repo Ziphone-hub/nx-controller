@@ -37,16 +37,21 @@ type pending struct {
 }
 
 type server struct {
-	store    *registry.Store
-	now      func() time.Time
-	mu       sync.Mutex
-	byID     map[[32]byte]pending
-	byMAC    map[string][32]byte
-	issuedAt [4096]time.Time
+	store        *registry.Store
+	luciIssuer   *LuCIIssuer
+	now          func() time.Time
+	mu           sync.Mutex
+	byID         map[[32]byte]pending
+	byMAC        map[string][32]byte
+	issuedAt     [4096]time.Time
+	luciIssuedAt [4096]time.Time
 }
 
-func New(store *registry.Store) http.Handler {
-	return &server{store: store, now: time.Now, byID: make(map[[32]byte]pending), byMAC: make(map[string][32]byte)}
+func New(store *registry.Store, issuer *LuCIIssuer) http.Handler {
+	return &server{
+		store: store, luciIssuer: issuer, now: time.Now,
+		byID: make(map[[32]byte]pending), byMAC: make(map[string][32]byte),
+	}
 }
 
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -81,15 +86,26 @@ func (s *server) challenge(w http.ResponseWriter, r *http.Request, source netip.
 		failure(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
-	device, err := s.store.DeviceByMAC(r.Context(), request.MAC)
-	if err != nil && !errors.Is(err, registry.ErrNotFound) {
-		failure(w, http.StatusServiceUnavailable, "unavailable")
-		return
-	}
-	if err != nil || device.Address != source.String() || device.PublicKey != request.PublicKey ||
-		(device.Blocked && (request.Operation == protocol.Claim || request.Operation == protocol.Permit)) {
-		failure(w, http.StatusForbidden, "device_rejected")
-		return
+	if request.Operation == protocol.IssueLuCI {
+		if err := s.store.CheckApprovedDiscoveryIdentity(r.Context(), request.MAC, request.PublicKey, source.String()); err != nil {
+			storeError(w, err)
+			return
+		}
+		if s.luciIssuer == nil {
+			failure(w, http.StatusServiceUnavailable, "luci_issuer_unavailable")
+			return
+		}
+	} else {
+		device, err := s.store.DeviceByMAC(r.Context(), request.MAC)
+		if err != nil && !errors.Is(err, registry.ErrNotFound) {
+			failure(w, http.StatusServiceUnavailable, "unavailable")
+			return
+		}
+		if err != nil || device.Address != source.String() || device.PublicKey != request.PublicKey ||
+			(device.Blocked && (request.Operation == protocol.Claim || request.Operation == protocol.Permit)) {
+			failure(w, http.StatusForbidden, "device_rejected")
+			return
+		}
 	}
 	if !s.canIssue(source) {
 		failure(w, http.StatusTooManyRequests, "retry_later")
@@ -191,6 +207,10 @@ func (s *server) action(w http.ResponseWriter, r *http.Request, source netip.Add
 func (s *server) perform(w http.ResponseWriter, r *http.Request, challenge pending) {
 	request, now := challenge.request, s.now()
 	ctx := r.Context()
+	if request.Operation == protocol.IssueLuCI {
+		s.issueLuCICertificate(w, r, challenge)
+		return
+	}
 	if request.Operation == protocol.Claim {
 		result, err := s.store.ClaimWireGuardJobFrom(ctx, request.MAC, request.PublicKey, challenge.address.String(), now)
 		if errors.Is(err, registry.ErrNoWireGuardJob) {

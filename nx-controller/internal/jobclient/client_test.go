@@ -32,6 +32,7 @@ const (
 	testMAC     = "02:00:00:00:00:04"
 	testJob     = "client-fixture"
 	testAttempt = "0123456789abcdef0123456789abcdef"
+	testLuCICSR = "-----BEGIN CERTIFICATE REQUEST-----\nfixture\n-----END CERTIFICATE REQUEST-----\n"
 )
 
 func TestTransportAndJobReceipts(t *testing.T) {
@@ -122,6 +123,11 @@ func TestTransportAndJobReceipts(t *testing.T) {
 					reply["attempt"] = strings.Repeat("a", 32)
 				}
 				json.NewEncoder(w).Encode(reply)
+			case protocol.IssueLuCI:
+				if request.CSRPEM != testLuCICSR || request.JobID != "" || request.Attempt != "" {
+					t.Error("LuCI request did not bind the exact CSR and identity")
+				}
+				json.NewEncoder(w).Encode(protocol.LuCICertificateResponse{CertificatePEM: "issued fixture"})
 			}
 		default:
 			t.Error("unexpected API path")
@@ -145,6 +151,9 @@ func TestTransportAndJobReceipts(t *testing.T) {
 	}
 	if _, err := client.Claim(ctx); !errors.Is(err, ErrNoJob) {
 		t.Fatalf("idle claim returned %v", err)
+	}
+	if cert, err := client.IssueLuCI(ctx, testLuCICSR); err != nil || cert != "issued fixture" {
+		t.Fatalf("LuCI issue returned %q, %v", cert, err)
 	}
 }
 

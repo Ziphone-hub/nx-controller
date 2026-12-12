@@ -1,0 +1,13 @@
+#!/bin/sh
+
+# Leave the wireless settings restored by sysupgrade under the user's control.
+. /usr/lib/openwrt-builder/restored-configs.sh
+[ ! -e /var/run/netis-nx31-restored-wireless ] || exit 0
+restored_configs=$(netis_kept_configs) || {
+    logger -t netis-firstboot 'Cannot list sysupgrade archive; preserving wireless configuration'
+    exit 0
+}
+netis_restored wireless && exit 0
+
+# Retry a failed clean-install initialization independently of other defaults.
+exec /usr/lib/openwrt-builder/init-wifi

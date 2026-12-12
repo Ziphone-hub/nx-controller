@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=nx-agent
 PKG_VERSION:=0.3.0
-PKG_RELEASE:=3
+PKG_RELEASE:=8
 PKG_BUILD_DEPENDS:=golang/host
 PKG_FILE_DEPENDS:=$(CURDIR)/files $(CURDIR)/src
 
@@ -46,6 +46,7 @@ define Package/nx-agent/install
 	$(INSTALL_BIN) ./files/usr/sbin/nx-safe-sysupgrade $(1)/usr/sbin/nx-safe-sysupgrade
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/nx-agent-register $(1)/usr/sbin/nx-agent-register
 	$(INSTALL_BIN) ./files/usr/libexec/nx-agent-cron $(1)/usr/libexec/nx-agent-cron
+	$(INSTALL_DATA) ./files/usr/libexec/nx-agent-enroll $(1)/usr/libexec/nx-agent-enroll
 	$(INSTALL_CONF) ./files/etc/config/nx_agent $(1)/etc/config/nx_agent
 	$(INSTALL_DATA) ./files/etc/uci-defaults/80-nx-agent $(1)/etc/uci-defaults/80-nx-agent
 	$(INSTALL_DATA) ./files/lib/upgrade/keep.d/nx-agent $(1)/lib/upgrade/keep.d/nx-agent

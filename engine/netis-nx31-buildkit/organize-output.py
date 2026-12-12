@@ -6,6 +6,33 @@ from pathlib import Path
 import sys
 
 
+INSTALLATION = """# Установка на Netis NX31
+
+## Сброс с восстановлением
+
+1. Проверьте SHA-256 образа. Скопируйте образ как `/tmp/image.itb` и сценарий
+   `reset-and-restore.sh` из результата Windows-сборки в `/tmp` на рабочем Netis.
+2. По SSH запустите `sh /tmp/reset-and-restore.sh --upgrade /tmp/image.itb`.
+   Для проверки без прошивки используйте `--check`.
+3. После запуска подключитесь к Wi-Fi прежним паролем и проверьте NX-Agent в LuCI.
+
+Сценарий собирает на роутере временный архив с выбранными настройками
+и передаёт его утилите OpenWrt через `sysupgrade -n -f`. Так возвращаются Wi-Fi,
+доступ к LuCI, локальная сеть, ключ и состояние NX. Настройки Podkop и ключи
+AmneziaWG в архив не входят. Обычная прошивка со сбросом стирает эту информацию.
+
+## Первичная установка
+
+После сброса Netis создаёт новый пароль Wi-Fi. Подключитесь по LAN
+и посмотрите его в LuCI в параметрах беспроводной сети.
+Образ с `-nx-discovery-` в имени отправляет заявку на BPI из встроенного
+публичного профиля. В панели BPI откройте «Заявки» → «Новые устройства» и
+нажмите «Разрешить». При полной переустановке известного Netis заявка
+предложит заменить его ключ. Если BPI был настроен заново с новыми ключами, возьмите его
+актуальный публичный профиль и соберите образ с ним.
+"""
+
+
 def sha256(path):
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -61,6 +88,7 @@ def organize(image, final):
     final.with_name(final.name + ".sha256").write_text(
         f"{image_hash}  {final.name}\n", encoding="utf-8"
     )
+    (output / "INSTALLATION.md").write_text(INSTALLATION, encoding="utf-8", newline="\n")
     with (reports / "sha256sums").open("w", encoding="utf-8", newline="\n") as sums:
         for artifact in sorted(output.rglob("*")):
             if artifact.is_file() and artifact != reports / "sha256sums":

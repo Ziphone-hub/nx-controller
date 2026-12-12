@@ -1,0 +1,157 @@
+# Loaded only by nx-agent while it holds the identity lock.
+
+enrollment_field() {
+    jsonfilter -i "$enrollment_input" -e "@.$1" 2>/dev/null
+}
+
+enrollment_validate_input() {
+    local metadata
+    metadata="$(stat -c '%s' "$enrollment_input")" || return 1
+    [ "$metadata" -gt 0 ] && [ "$metadata" -le 16384 ] || return 1
+    [ "$(cat "$enrollment_board" 2>/dev/null)" = netis,nx31 ] || return 1
+    [ "$(enrollment_field version)" = 1 ]
+}
+
+enrollment_load_connection() {
+    enrollment_origin="$(enrollment_field controller_url)" &&
+        enrollment_endpoint="$(enrollment_field endpoint)" &&
+        enrollment_server_key="$(enrollment_field server_key)" &&
+        enrollment_ca="$(enrollment_field ca_pem)" || return 1
+    valid_origin "$enrollment_origin" || return 1
+    enrollment_origin=${enrollment_origin%/}
+    case "$enrollment_ca" in
+        '-----BEGIN CERTIFICATE-----'*'-----END CERTIFICATE-----') ;;
+        *) return 1 ;;
+    esac
+    "$enrollment_core" plan-client -address 10.250.0.2 -server-key "$enrollment_server_key" \
+        -endpoint "$enrollment_endpoint" -allow-management -job-port 8444 >/dev/null 2>&1 || return 1
+    enrollment_digest="$(sha256sum "$enrollment_input")" || return 1
+    enrollment_digest=${enrollment_digest%% *}
+}
+
+enrollment_load() {
+    local enrollment_input="$enrollment_profile"
+    secure_dir "${enrollment_profile%/*}" && secure_file "$enrollment_profile" &&
+        enrollment_validate_input || return 1
+    enrollment_mac="$(enrollment_field wan_mac)" &&
+        [ -n "$enrollment_mac" ] &&
+        [ "$enrollment_mac" = "$(cat "$enrollment_wan_mac" 2>/dev/null)" ] || return 1
+
+    enrollment_key="$(enrollment_field wireguard_key)" &&
+        enrollment_secret="$(enrollment_field token)" &&
+        [ -n "$(enrollment_field expires_at)" ] || return 1
+    valid_secret "$enrollment_secret" && [ "${#enrollment_key}" -eq 44 ] &&
+        printf '%s\n' "$enrollment_key" | wg pubkey >/dev/null 2>&1 || return 1
+    enrollment_load_connection
+}
+
+discovery_load() {
+    local enrollment_input="$discovery_profile" parent="${discovery_profile%/*}"
+    [ ! -L "$parent" ] && [ -d "$parent" ] || return 1
+    case "$(stat -c '%u:%a' "$parent" 2>/dev/null)" in 0:700|0:755) ;; *) return 1 ;; esac
+    public_ca_file "$discovery_profile" && enrollment_validate_input || return 1
+    enrollment_mac="$(cat "$enrollment_wan_mac" 2>/dev/null)" && [ -n "$enrollment_mac" ] || return 1
+    enrollment_load_connection
+}
+
+enrollment_store() {
+    if file_exists "$1"; then
+        secure_file "$1" && printf '%s\n' "$2" | cmp -s "$1" -
+    else
+        write_fields "$1" "$2"
+    fi
+}
+
+enrollment_prepare_state() {
+    local marker="$1" path
+    [ "$(uci -q get nx_wireguard.main.plan_file)" = "$enrollment_plan" ] &&
+        [ "$(uci -q get nx_wireguard.main.job_ca_file)" = "$enrollment_jobs_ca" ] &&
+        [ -z "$(uci -q get nx_wireguard.main.key_file)" ] &&
+        [ "$(uci -q get nx_wireguard.main.wan_network)" = wan ] || return 1
+    if file_exists "$marker"; then
+        secure_file "$marker" && [ "$(cat "$marker")" = "$enrollment_digest" ] || return 1
+    else
+        # A previous installation keeps control of its own configuration.
+        [ "$enabled" = 0 ] && [ -z "$origin" ] && [ -z "$wan_device" ] &&
+            [ "$(uci -q get nx_wireguard.main.enabled)" = 0 ] &&
+            [ "$(uci -q get nx_wireguard.main.jobs_enabled)" = 0 ] || return 1
+        # A public profile can authenticate with an existing unregistered key.
+        # Personalized invitations carry their own identity and still require an empty state.
+        if file_exists "$private_key"; then
+            [ "$marker" = "$discovery_marker" ] && read_public_key >/dev/null || return 1
+        fi
+        for path in "$registration_ca" "$token_file" "$poll_file" "$registration_file" \
+            "$enrollment_plan" "$enrollment_plan.job.json" "$enrollment_jobs_ca" "$enrollment_marker" "$discovery_marker"; do
+            if file_exists "$path"; then return 1; fi
+        done
+        write_fields "$marker" "$enrollment_digest" || return 1
+    fi
+    case "$enabled:$origin:$wan_device" in
+        0::) ;;
+        "1:$enrollment_origin:eth1") ;;
+        *) return 1 ;;
+    esac
+}
+
+enrollment_configure() {
+    enrollment_store "$registration_ca" "$enrollment_ca" || return 1
+    if [ "$enabled" = 0 ]; then
+        configure already_locked 1 "$enrollment_origin" eth1 || return 1
+        read_settings
+    fi
+}
+
+enrollment_prepare() {
+    enrollment_load && enrollment_prepare_state "$enrollment_marker" &&
+        enrollment_store "$private_key" "$enrollment_key" && enrollment_configure || return 1
+    enrollment_active=invitation
+}
+
+discovery_prepare() {
+    discovery_load && enrollment_prepare_state "$discovery_marker" && enrollment_configure || return 1
+    enrollment_active=discovery
+}
+
+enrollment_register() (
+    local temporary
+    temporary="$(mktemp "$run_dir/.enrollment-token.XXXXXX")" || return 1
+    trap 'rm -f -- "$temporary"' EXIT
+    trap 'exit 1' HUP INT TERM
+    printf '%s\n' "$enrollment_secret" >"$temporary" || return 1
+    call_registration_client register -url "$origin" -mac "$mac" -key-file "$private_key" \
+        -token-file "$temporary" -poll-file "$poll_file"
+)
+
+enrollment_activate() (
+    local address="$1" candidate pending_uci
+    [ "$mac" = "$enrollment_mac" ] || return 1
+    ensure_dir "${enrollment_plan%/*}" || return 1
+    candidate="$(mktemp "${enrollment_plan%/*}/.enroll-plan.XXXXXX")" || return 1
+    trap 'rm -f -- "$candidate"' EXIT
+    trap 'exit 1' HUP INT TERM
+    "$enrollment_core" plan-client -address "$address" -server-key "$enrollment_server_key" \
+        -endpoint "$enrollment_endpoint" -allow-management -job-port 8444 >"$candidate" &&
+        "$enrollment_core" validate -plan "$candidate" -key-file "$private_key" >/dev/null || return 1
+    if file_exists "$enrollment_plan"; then
+        secure_file "$enrollment_plan" && cmp -s "$enrollment_plan" "$candidate" || return 1
+    else
+        mv -f -- "$candidate" "$enrollment_plan" || return 1
+    fi
+    enrollment_store "$enrollment_jobs_ca" "$enrollment_ca" || return 1
+    pending_uci="$(uci -q changes nx_wireguard)" || return 1
+    [ -z "$pending_uci" ] || return 1
+    uci -q batch <<'EOF'
+set nx_wireguard.main.enabled='1'
+set nx_wireguard.main.jobs_enabled='1'
+commit nx_wireguard
+EOF
+    [ "$?" -eq 0 ] || return 1
+    "$enrollment_service" enable &&
+        "$enrollment_service" reload &&
+        "$enrollment_service" status >/dev/null || return 1
+    case "$enrollment_active" in
+        invitation) rm -f -- "$enrollment_profile" "$enrollment_marker" ;;
+        discovery) rm -f -- "$discovery_marker" ;;
+        *) return 1 ;;
+    esac
+)

@@ -16,7 +16,18 @@ func TestAuditMigrationFromVersion4KeepsQueue(t *testing.T) {
 	if _, err := store.EnqueueWireGuardJob(ctx, request, registrationTime); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.ExecContext(ctx, `DROP TABLE firmware_operation; DROP TABLE admin_audit; PRAGMA user_version = 4;`); err != nil {
+	if _, err := store.db.ExecContext(ctx, `
+		DROP TRIGGER record_released_wireguard_peers;
+		DROP TABLE released_wireguard_peers;
+		DROP TRIGGER discovery_device_deleted;
+		DROP TRIGGER discovery_device_changed;
+		DROP TABLE discovery_peer_replacements;
+		DROP TABLE discovery_requests;
+		DROP TABLE enrollment_invites;
+		DROP TABLE firmware_operation;
+		DROP TABLE admin_audit;
+		PRAGMA user_version = 4;
+	`); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Close(); err != nil {

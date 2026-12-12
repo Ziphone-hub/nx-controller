@@ -1,0 +1,58 @@
+Keep the BPI-R4 Pro 8X front-panel LEDs off in SD, NAND and eMMC U-Boot.
+
+--- a/arch/arm/dts/mt7988a-bananapi-bpi-r4-pro-8x.dtsi
++++ b/arch/arm/dts/mt7988a-bananapi-bpi-r4-pro-8x.dtsi
+@@ -65,11 +65,13 @@
+ 
+ 		led-act {
+ 			label = "act";
++			nx,force-off;
+ 			gpios = <&pca9555 14 GPIO_ACTIVE_HIGH>;
+ 		};
+ 
+ 		led-err {
+ 			label = "err";
++			nx,force-off;
+ 			gpios = <&pca9555 15 GPIO_ACTIVE_HIGH>;
+ 		};
+ 	};
+--- a/board/mediatek/mt7988/mt7988_rfb.c
++++ b/board/mediatek/mt7988/mt7988_rfb.c
+@@ -9,6 +9,7 @@
+ #include <button.h>
+ #include <env.h>
+ #include <init.h>
++#include <led.h>
+ #include <asm/global_data.h>
+ #include <asm/io.h>
+ #include <asm/gpio.h>
+@@ -93,6 +94,16 @@
+ 	}
+ 
+ 	env_relocate();
++
++	/* A failed LED expander must not prevent normal boot or recovery. */
++	if (IS_ENABLED(CONFIG_LED) &&
++	    ofnode_device_is_compatible(ofnode_path("/"), "bananapi,bpi-r4-pro-8x")) {
++		if (!led_get_by_label("act", &dev))
++			led_set_state(dev, LEDST_OFF);
++		if (!led_get_by_label("err", &dev))
++			led_set_state(dev, LEDST_OFF);
++	}
++
+ 	return 0;
+ }
+ 
+--- a/drivers/led/led_gpio.c
++++ b/drivers/led/led_gpio.c
+@@ -22,6 +22,10 @@
+ 
+ 	if (!dm_gpio_is_valid(&priv->gpio))
+ 		return -EREMOTEIO;
++	/* Keep the LED commands working for existing boot environments. */
++	if (dev_read_bool(dev, "nx,force-off") &&
++	    (state == LEDST_ON || state == LEDST_TOGGLE))
++		state = LEDST_OFF;
+ 	switch (state) {
+ 	case LEDST_OFF:
+ 	case LEDST_ON:

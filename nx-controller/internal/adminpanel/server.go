@@ -24,7 +24,7 @@ import (
 var assets embed.FS
 
 const sessionCookie = "__Host-nx_admin"
-const panelCSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+const panelCSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src blob:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
 type Probe func(context.Context, netip.Addr) string
 
@@ -42,6 +42,10 @@ type panel struct {
 }
 
 func New(store *registry.Store, access []netip.Prefix, probe Probe, terminal *Terminal, luci *LuciProxy) http.Handler {
+	return NewWithAdminWireGuard(store, access, probe, terminal, luci, nil)
+}
+
+func NewWithAdminWireGuard(store *registry.Store, access []netip.Prefix, probe Probe, terminal *Terminal, luci *LuciProxy, wireGuard *AdminWireGuard) http.Handler {
 	server := &panel{
 		store: store, access: append([]netip.Prefix(nil), access...), probe: probe, probeSlot: make(chan struct{}, 1),
 		auth: adminauth.New(store.AdminCredential), cross: http.NewCrossOriginProtection(), routes: http.NewServeMux(),
@@ -54,6 +58,9 @@ func New(store *registry.Store, access []netip.Prefix, probe Probe, terminal *Te
 	server.routes.HandleFunc("GET /api/session", server.authenticated(server.session))
 	server.routes.HandleFunc("POST /api/session/activity", server.authenticated(server.activity))
 	server.routes.HandleFunc("POST /api/logout", server.authenticated(server.logout))
+	server.routes.HandleFunc("GET /api/admin-wireguard", server.authenticated(wireGuard.status))
+	server.routes.HandleFunc("POST /api/admin-wireguard", server.authenticated(wireGuard.create))
+	server.routes.HandleFunc("DELETE /api/admin-wireguard", server.authenticated(wireGuard.revoke))
 	server.routes.HandleFunc("GET /api/devices", server.authenticated(server.devices))
 	server.routes.HandleFunc("GET /api/devices.csv", server.authenticated(server.devicesCSV))
 	server.routes.HandleFunc("POST /api/devices/bulk", server.authenticated(server.bulkDevices))
@@ -72,6 +79,9 @@ func New(store *registry.Store, access []netip.Prefix, probe Probe, terminal *Te
 	server.routes.HandleFunc("GET /api/registrations", server.authenticated(server.registrations))
 	server.routes.HandleFunc("POST /api/registrations/token/rotate", server.authenticated(server.rotateRegistrationToken))
 	server.routes.HandleFunc("POST /api/registrations/{id}/approve", server.authenticated(server.approve))
+	server.routes.HandleFunc("GET /api/discoveries", server.authenticated(server.discoveries))
+	server.routes.HandleFunc("POST /api/discoveries/{id}/accept", server.authenticated(server.acceptDiscovery))
+	server.routes.HandleFunc("POST /api/discoveries/{id}/approve", server.authenticated(server.approveDiscovery))
 	server.routes.HandleFunc("POST /api/availability", server.authenticated(server.availability))
 	if terminal != nil {
 		server.firmware = &firmwareGate{run: sshterminal.RunFirmware}

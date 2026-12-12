@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=nx-controller
 PKG_VERSION:=0.3.0
-PKG_RELEASE:=6
+PKG_RELEASE:=18
 PKG_BUILD_DEPENDS:=golang/host
 PKG_FILE_DEPENDS:=$(CURDIR)/files $(CURDIR)/src
 
@@ -17,7 +17,7 @@ define Package/nx-controller
   SECTION:=admin
   CATEGORY:=Administration
   TITLE:=NX Controller for BPI-R4 Pro 8X
-  DEPENDS:=@TARGET_mediatek_filogic +procd +uci +coreutils-stat
+  DEPENDS:=@TARGET_mediatek_filogic +procd +uci +coreutils-stat +wireguard-tools +firewall4 +flock
 endef
 
 define Package/nx-controller/description
@@ -48,15 +48,21 @@ endef
 
 define Package/nx-controller/install
 	$(INSTALL_DIR) $(1)/usr/sbin $(1)/etc/init.d $(1)/etc/config
+	$(INSTALL_DIR) $(1)/usr/libexec $(1)/usr/share/nftables.d/chain-pre/input
 	$(INSTALL_DIR) $(1)/usr/share/nx-controller
 	$(INSTALL_DIR) $(1)/lib/upgrade/keep.d
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/nx-controller $(1)/usr/sbin/nx-controller
 	$(INSTALL_BIN) ./files/usr/sbin/nx-controller-mode $(1)/usr/sbin/nx-controller-mode
 	$(INSTALL_BIN) ./files/etc/init.d/nx-controller $(1)/etc/init.d/nx-controller
+	$(INSTALL_BIN) ./files/usr/libexec/nx-controller-enrollment-firewall $(1)/usr/libexec/nx-controller-enrollment-firewall
+	$(INSTALL_DATA) ./files/usr/share/nftables.d/chain-pre/input/35-nx-controller-enrollment.nft \
+		$(1)/usr/share/nftables.d/chain-pre/input/35-nx-controller-enrollment.nft
 	$(INSTALL_CONF) ./files/etc/config/nx_controller $(1)/etc/config/nx_controller
 	$(INSTALL_DATA) ./files/lib/upgrade/keep.d/nx-controller $(1)/lib/upgrade/keep.d/nx-controller
 	$(INSTALL_DATA) ./files/usr/share/nx-controller/admin-wireguard.uci.example \
 		$(1)/usr/share/nx-controller/admin-wireguard.uci.example
+	$(INSTALL_DATA) ./files/usr/share/nx-controller/admin-wireguard-device-access.nft.example \
+		$(1)/usr/share/nx-controller/admin-wireguard-device-access.nft.example
 endef
 
 $(eval $(call BuildPackage,nx-controller))

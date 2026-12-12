@@ -37,7 +37,11 @@ func TestRestoreConfirmedClientSkipsProbeWhileOrdinaryApplyFailsClosed(t *testin
 	}
 	bin := t.TempDir()
 	for name, script := range map[string]string{
-		"ip":   "case \"$1\" in -j) printf '[]\\n' ;; *) printf '%s\\n' \"$*\" >> \"$NX_TEST_IP\" ;; esac",
+		"ip": `case "$*" in
+            '-j -N -4 rule show') printf '%s\n' '[{"priority":105,"src":"all","fwmark":"0x100000","fwmask":"0x100000","table":"105"}]' ;;
+            -j\ *) printf '[]\n' ;;
+            *) printf '%s\n' "$*" >> "$NX_TEST_IP" ;;
+        esac`,
 		"nft":  "case \"$1\" in -j) printf '{\"nftables\":[]}\\n' ;; -f) /bin/cat >/dev/null ;; esac",
 		"wg":   "/bin/cat >/dev/null",
 		"ping": "printf 'called\\n' > \"$NX_TEST_PING\"; exit 1",

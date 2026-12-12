@@ -4,7 +4,7 @@ LUCI_TITLE:=LuCI support for NX-Agent
 LUCI_DEPENDS:=+luci-base +rpcd +jshn +nx-agent
 LUCI_PKGARCH:=all
 PKG_VERSION:=0.2.0
-PKG_RELEASE:=1
+PKG_RELEASE:=3
 PKG_PO_VERSION:=$(PKG_VERSION)-r$(PKG_RELEASE)
 
 define Build/Prepare/luci-app-nx-agent

@@ -21,7 +21,7 @@ required_commands = {
     "uci commit firewall": 1,
     "uci -q set 'system.@system[0].zonename=Europe/Moscow'": 1,
     "uci -q set 'system.@system[0].timezone=MSK-3'": 1,
-    "uci commit system": 2,
+    "uci commit system": 1,
     "uci -q set 'luci.main.lang=ru'": 1,
     "uci commit luci": 1,
 }
@@ -50,6 +50,20 @@ for command in (
         fail(f"missing an IPv4-only profile command: {command}")
 
 etc = firstboot.parents[1]
+wifi_helper = etc.parent / "usr/lib/openwrt-builder/init-wifi"
+wifi_defaults = etc / "uci-defaults/99-netis-nx31-wifi"
+if not wifi_helper.is_file() or not wifi_defaults.is_file() or not wifi_helper.with_name("restored-configs.sh").is_file():
+    fail("missing secure Wi-Fi initialization on clean installation or upgrade")
+if "exec /usr/lib/openwrt-builder/init-wifi" not in wifi_defaults.read_text(encoding="utf-8"):
+    fail("Wi-Fi initializer must be a separate firstboot action")
+wireless_path = etc / "config/wireless"
+if not wireless_path.is_file() or wireless_path.is_symlink():
+    fail("missing the factory wireless configuration")
+wireless = [line.strip() for line in wireless_path.read_text(encoding="utf-8").splitlines()]
+if (any(line.startswith(("option key ", "list key ")) for line in wireless)
+        or wireless.count("option disabled '1'") != 2 or wireless.count("option ssid 'Netis'") != 2):
+    fail("factory Wi-Fi must stay disabled until a unique device key is generated")
+
 policy_files = {
     "sysctl.d/99-netis-nx31-ipv4-only.conf": (
         "net.ipv6.conf.default.disable_ipv6=1",

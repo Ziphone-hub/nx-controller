@@ -6,6 +6,10 @@ umask 077
 . /usr/libexec/nx-backup-common
 
 [ "$#" -eq 1 ] && [ "$1" = tick ] || nx_fail 'Usage: nx-backup tick'
+if [ "$(uci -q get nx_backup.main.restore_on_boot)" = 1 ] &&
+    [ ! -e /etc/nx-controller/nx.db ] && [ ! -L /etc/nx-controller/nx.db ]; then
+    exec /usr/sbin/nx-ssd-recover retry
+fi
 [ "$(uci -q get nx_backup.main.enabled)" = 1 ] || exit 0
 nx_require_root
 
@@ -76,15 +80,7 @@ if [ "$days_ago" -gt 0 ]; then
     slot="$(date -d "@$previous" '+%Y%m%d')" || nx_fail 'Cannot calculate the previous backup slot.'
 fi
 
-directory=nx-backups
-if [ ! -e "$directory" ]; then
-    mkdir -m 700 -- "$directory" || nx_fail 'Cannot create the backup directory.'
-fi
-[ -d "$directory" ] && [ ! -L "$directory" ] &&
-    [ "$(stat -c '%u %a %d' -- "$directory")" = "0 700 $nx_volume_device" ] ||
-    nx_fail 'The backup directory must be private and stay on the selected volume.'
-cd -- "$directory" || nx_fail 'Cannot enter the backup directory.'
-[ "$(stat -c '%d' -- .)" = "$nx_volume_device" ] || nx_fail 'The backup directory changed during validation.'
+nx_enter_backup_directory create
 
 marker=.last-success
 if [ -e "$marker" ] || [ -L "$marker" ]; then
@@ -110,6 +106,7 @@ fi
 reply="$("$nx_controller" backup-verify -archive "$archive" -key-file "$key")" || exit 1
 verified="$(nx_read_id "$reply")" || nx_fail 'Verification returned an invalid ID.'
 [ -z "${created:-}" ] || [ "$created" = "$verified" ] || nx_fail 'The backup was replaced before verification.'
+nx_record_recovery_archive "$archive" "$verified" || nx_fail 'Cannot record the verified archive for recovery.'
 
 # A crash after publication but before this marker is recovered by verifying
 # the existing archive above, rather than overwriting it.

@@ -9,12 +9,33 @@ fi
 START=95
 STOP=05
 USE_PROCD=1
+NX_ENROLLMENT_FIREWALL=/usr/libexec/nx-controller-enrollment-firewall
+NX_WIREGUARD_ACTIVE_PLAN=/var/run/nx-wireguard/active/plan.json
 
 nx_service_file() {
     case "$1" in
         /*) [ -f "$1" ] && [ -r "$1" ] && [ -s "$1" ] ;;
         *) return 1 ;;
     esac
+}
+
+nx_wireguard_wan_network() {
+    local network
+    network="$(uci -q get nx_wireguard.main.wan_network)"
+    network="${network:-wan}"
+    case "$network" in *[!A-Za-z0-9_]*) return 1 ;; esac
+    [ "${#network}" -le 15 ] || return 1
+    printf '%s\n' "$network"
+}
+
+nx_wireguard_service_ready() {
+    local network
+    [ -s "$NX_WIREGUARD_ACTIVE_PLAN" ] || return 1
+    network="$(nx_wireguard_wan_network)" || return 1
+    [ "$(ubus -S call "network.interface.$network" status 2>/dev/null |
+        jsonfilter -e '@.up' 2>/dev/null)" = true ] || return 1
+    ip -4 -o address show dev nxsvc 2>/dev/null |
+        awk '$3 == "inet" && $4 == "10.250.0.1/32" { ready=1 } END { exit !ready }'
 }
 
 nx_append_command_argument() {
@@ -91,10 +112,16 @@ nx_add_service() {
         printf 'nx-controller: %s requires readable TLS certificate and key files.\n' "$section" >&2
         return 1
     fi
+    if [ "$section" = jobs ] && ! nx_wireguard_service_ready; then
+        nx_wireguard_deferred=1
+        return 0
+    fi
     if [ "$section" = admin ]; then
         config_get ssh_host_keys "$section" ssh_host_keys
         config_get luci_zone "$section" luci_zone
         config_get luci_router_ca "$section" luci_router_ca
+        config_get wireguard_qr_endpoint "$section" wireguard_qr_endpoint
+        config_get_bool wireguard_qr_device_access "$section" wireguard_qr_device_access 0
         config_get_bool probe_wireguard "$section" probe_wireguard 0
         nx_validate_admin_options "$ssh_host_keys" "$luci_zone" "$luci_router_ca" || return 1
     fi
@@ -120,6 +147,12 @@ nx_add_service() {
         if [ "$probe_wireguard" = 1 ]; then
             procd_append_param command -probe-wireguard
         fi
+        if [ -n "$wireguard_qr_endpoint" ]; then
+            procd_append_param command -wireguard-qr-endpoint "$wireguard_qr_endpoint"
+            if [ "$wireguard_qr_device_access" = 1 ]; then
+                procd_append_param command -wireguard-qr-device-access
+            fi
+        fi
     else
         procd_append_param command -listen "$listen"
     fi
@@ -137,6 +170,10 @@ nx_add_management_sync() {
         printf 'nx-controller: management sync requires an existing registry database.\n' >&2
         return 1
     fi
+    if ! nx_wireguard_service_ready; then
+        nx_wireguard_deferred=1
+        return 0
+    fi
     procd_open_instance wireguard_management
     procd_set_param command /usr/sbin/nx-controller serve-wireguard-management -database "$database"
     procd_set_param respawn 3600 5 5
@@ -145,30 +182,122 @@ nx_add_management_sync() {
     procd_close_instance
 }
 
-start_service() {
-    local database mode failed=0
+nx_enrollment_network() {
+    config_get network enrollment wan_network wan
+    case "$network" in
+        ''|[!A-Za-z0-9_]*|*[!A-Za-z0-9_-]*) return 1 ;;
+    esac
+    [ "${#network}" -le 32 ]
+}
 
+nx_add_enrollment() {
+    local database="$1" network device address cert key plan discovery
+
+    nx_enrollment_network || return 1
+    config_get cert enrollment tls_cert
+    config_get key enrollment tls_key
+    if ! nx_service_file "$database" || [ -L "$database" ] ||
+       ! nx_admin_trust_file "$cert" || ! nx_admin_trust_file "$key" ||
+       [ "$(stat -c '%u:%a' -- "$key")" != 0:600 ]; then
+        printf 'nx-controller: WAN enrollment requires a registry and dedicated TLS files.\n' >&2
+        return 1
+    fi
+    plan="$(uci -q get nx_wireguard.main.plan_file)"
+    plan="${plan:-/etc/nx-wireguard/plan.json}"
+    case "$plan" in /*) ;; *) return 1 ;; esac
+
+    procd_open_instance enrollment_peers
+    procd_set_param command /usr/sbin/nx-controller serve-enrollment-peers -database "$database" -plan "$plan"
+    procd_set_param respawn 3600 5 5
+    procd_set_param stdout 1
+    procd_set_param stderr 1
+    procd_close_instance
+
+    . /lib/functions/network.sh
+    network_flush_cache
+    network_is_up "$network" &&
+        network_get_device device "$network" && network_get_ipaddr address "$network" || return 0
+
+    config_get_bool discovery enrollment discovery_enabled 0
+    set -- /usr/sbin/nx-controller serve-enrollment -database "$database" \
+        -listen "$address:8446" -tls-cert "$cert" -tls-key "$key" -firewall-device "$device"
+    if [ "$discovery" = 1 ]; then
+        set -- "$@" -allow-discovery
+    fi
+    procd_open_instance enrollment
+    procd_set_param command "$@"
+    procd_set_param file "$cert" "$key"
+    procd_set_param netdev "$device"
+    procd_set_param respawn 3600 5 5
+    procd_set_param stdout 1
+    procd_set_param stderr 1
+    procd_close_instance
+}
+
+start_service() {
+    local database mode enrollment failed=0
+
+    nx_wireguard_deferred=0
     config_load nx_controller || return 1
     if [ -e /etc/nx-controller/standby-only ] || [ -L /etc/nx-controller/standby-only ]; then
-        return 0
+        "$NX_ENROLLMENT_FIREWALL" remove
+        return
     fi
     config_get mode main mode full
     case "$mode" in
         full) ;;
-        standby|off) return 0 ;;
+        standby|off) "$NX_ENROLLMENT_FIREWALL" remove; return ;;
         *) printf 'nx-controller: invalid operating mode.\n' >&2; return 1 ;;
     esac
+    # A paired image carries a public profile in ROM. Keep the local panel
+    # available even if the optional phone interface cannot be provisioned.
+    if [ -f /rom/usr/share/nx-controller/bpi-public-discovery.json ]; then
+        /usr/sbin/nx-controller setup-phone-wireguard \
+            -profile /rom/usr/share/nx-controller/bpi-public-discovery.json ||
+            logger -t nx-controller 'Paired BPI phone WireGuard setup is not ready.'
+        config_load nx_controller || return 1
+    fi
     config_get database main database '/etc/nx-controller/nx.db'
     nx_add_service registration serve-registration '127.0.0.1:8443' "$database" || failed=1
     nx_add_service jobs serve-wireguard-jobs '10.250.0.1:8444' "$database" || failed=1
     nx_add_service admin serve-admin '127.0.0.1:9443' "$database" || failed=1
     nx_add_management_sync "$database" || failed=1
+    config_get_bool enrollment enrollment enabled 0
+    if [ "$enrollment" = 1 ]; then
+        nx_add_enrollment "$database" || failed=1
+    else
+        "$NX_ENROLLMENT_FIREWALL" remove || failed=1
+    fi
     return "$failed"
 }
 
+service_started() {
+    # Activation may finish before the first procd set registers its trigger.
+    # Recheck after the trigger is installed if a dependent service was deferred.
+    if [ "$nx_wireguard_deferred" = 1 ] && nx_wireguard_service_ready; then
+        ubus call service event '{"type":"nx.wireguard.server_ready","data":{}}' >/dev/null
+    fi
+}
+
+stop_service() {
+    "$NX_ENROLLMENT_FIREWALL" remove
+}
+
 service_triggers() {
+    local enrollment network="" jobs management wan
+
     procd_open_trigger
     procd_add_reload_trigger nx_controller
     procd_add_raw_trigger 'nx.wireguard.server_ready' 1000 /etc/init.d/nx-controller reload
+    config_get_bool enrollment enrollment enabled 0
+    if [ "$enrollment" = 1 ] && nx_enrollment_network; then
+        procd_add_interface_trigger 'interface.*' "$network" /etc/init.d/nx-controller reload
+    fi
+    config_get_bool jobs jobs enabled 0
+    config_get_bool management main sync_wireguard_management 0
+    if { [ "$jobs" = 1 ] || [ "$management" = 1 ]; } &&
+        wan="$(nx_wireguard_wan_network)" && [ "$network" != "$wan" ]; then
+        procd_add_interface_trigger 'interface.*' "$wan" /etc/init.d/nx-controller reload
+    fi
     procd_close_trigger
 }

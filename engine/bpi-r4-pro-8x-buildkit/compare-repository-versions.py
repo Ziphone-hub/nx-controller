@@ -13,7 +13,6 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 
-KEY_URL = 'https://git.cdn.openwrt.org/keyring/plain/apk/openwrt-25.12.pem'
 KEY_HASH = '27d61d827d64ccf2f46dce5f52aec6279404d4a00686dafb22f52f3b4ee675f8'
 FEEDS = ('base', 'luci', 'packages', 'routing', 'telephony', 'video')
 PACKAGE = re.compile(r'^  - name: (\S+)\n    version: (\S+)(.*?)(?=^  - name:|\Z)', re.M | re.S)
@@ -26,15 +25,6 @@ def command(*args, data=None):
         details = (result.stdout + result.stderr).decode('utf-8', errors='replace').strip()
         raise ValueError(f'{Path(args[0]).name} failed: {details or result.returncode}')
     return result.stdout
-
-
-def fetch_signing_key():
-    data = command('curl', '--fail', '--location', '--proto', '=https',
-                   '--proto-redir', '=https', '--retry', '3', '--connect-timeout', '20',
-                   '--max-time', '60', '--silent', '--show-error', KEY_URL)
-    if hashlib.sha256(data).hexdigest() != KEY_HASH:
-        raise ValueError('The official OpenWrt package signing key failed its SHA-256 check.')
-    return data
 
 
 def refresh_indexes(apk, release, arch, key):
@@ -199,10 +189,15 @@ def main():
         if args.source:
             if not re.fullmatch(r'25\.12\.\d+', args.version or '') or not re.fullmatch(r'[a-z0-9_-]+', args.architecture or ''):
                 raise ValueError('A 25.12 release and OpenWrt target package architecture are required.')
+            key = Path(__file__).with_name('openwrt-25.12.pem')
+            # The pinned 25.12 release key is also shipped in the official ImageBuilder.
+            key_data = key.read_bytes()
+            if hashlib.sha256(key_data).hexdigest() != KEY_HASH:
+                raise ValueError('The bundled official OpenWrt package signing key failed its SHA-256 check.')
             rows = source_packages(args.source)
             with TemporaryDirectory() as keys:
-                trusted_key = Path(keys) / 'openwrt-25.12.pem'
-                trusted_key.write_bytes(fetch_signing_key())
+                trusted_key = Path(keys) / key.name
+                trusted_key.write_bytes(key_data)
                 snapshot = refresh_indexes(args.apk, args.version, args.architecture, trusted_key)
             snapshot['protected'] = {name: protected for name, (_, _, protected) in rows.items() if protected}
             for name, aliases in snapshot['aliases'].items():

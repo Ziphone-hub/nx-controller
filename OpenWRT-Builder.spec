@@ -1,10 +1,14 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+import re
+from datetime import datetime, timezone
 from pathlib import Path
+from runpy import run_path
 
 root = Path(SPECPATH)
 netis = Path('engine/netis-nx31-buildkit')
 bpi = Path('engine/bpi-r4-pro-8x-buildkit')
+wireless_defaults = Path('overlay/etc/config/wireless')
 datas = []
 
 
@@ -21,42 +25,72 @@ def add_tree(relative):
             add_file(source.relative_to(root))
 
 
+template = (root / netis / wireless_defaults).read_text(encoding='utf-8')
+if (re.search(r"^[ \t]*(?:option|list)\s+['\"]?(?:key|sae_password|wpa_psk_file)\b", template, re.M)
+        or template.count("option disabled '1'") != 2 or template.count("option ssid 'Netis'") != 2):
+    raise ValueError('The Netis template must leave both radios off until a device password is generated')
 add_file(Path('catalog/devices.json'))
+add_file(Path('app/netis_wifi.py'))
+# The personal inputs are created locally by tools/prepare-builder-inputs.py.
+check_wifi = run_path(str(root / 'app/netis_wifi.py'))['read_wifi_psk']
+check_wifi(root)
+add_file(Path('catalog/netis-wifi.psk'))
+verify_keys = run_path(str(root / 'tools/prepare-builder-inputs.py'))
+for relative, expected in verify_keys['SIGNING_KEYS'].values():
+    verify_keys['read_signing_key'](root / relative, expected)
+
+pairing_profile = Path('catalog/bpi-public-discovery.json')
+validate_profile = run_path(str(root / netis / 'validate-enrollment-profile.py'))['validate_profile']
+validate_profile((root / pairing_profile).read_bytes(), datetime.now(timezone.utc), discovery=True)
+add_file(pairing_profile)
+add_file(Path('engine/reset-and-restore.sh'))
+add_file(netis / wireless_defaults)
 
 # Only runtime sources are packaged. The board runners create their work and output folders.
 for name in (
     'apply-kernel-config.py', 'apply-source-package-install.py', 'awg-feed.conf',
     'build-source-config.sh', 'build-source.sh', 'build.sh', 'check-config.sh',
     'check-firstboot.py', 'check-package-list.py', 'install-source-packages.sh',
-    'menu.sh', 'normalize-apk-filenames.py', 'organize-output.py', 'packages-default.txt',
+    'menu.sh', 'netis-personal-uci.py', 'normalize-apk-filenames.py', 'organize-output.py', 'packages-default.txt',
     'packages.txt', 'patch-imagebuilder-dtb.sh', 'prepare-cronet-source.py',
     'prepare-official-kernel.sh', 'prepare-podkop-config.py', 'prepare-source-packages.py',
     'README.md', 'resolve-build-releases.py', 'run-cli-build.sh', 'run-gui-build.sh',
     'select-openwrt.py', 'SOURCES.md', 'stage-nx-agent-source.sh', 'stage-overlay.sh', 'update-awg.py',
-    'update-podkop.py', 'validate-backup.py', 'verify-awg-source.py',
+    'update-podkop.py', 'validate-backup.py', 'validate-enrollment-profile.py', 'verify-awg-source.py',
     'verify-imagebuilder-packages.py', 'versions.conf',
     'patches/netis-nx31-ubootenv-layout.patch',
+    'patches/800-crond-job-start-debug.patch',
+    'overlay/etc/apk/keys/awg-openwrt-feed.pem',
     'overlay/etc/apk/repositories.d/customfeeds.list',
     'overlay/etc/hotplug.d/iface/99-netis-nx31-ipv4-only',
     'overlay/etc/hotplug.d/net/99-netis-nx31-ipv4-only',
     'overlay/etc/sysctl.d/99-netis-nx31-ipv4-only.conf',
     'overlay/etc/uci-defaults/99-netis-nx31-firstboot',
+    'overlay/etc/uci-defaults/99-netis-nx31-wifi',
     'overlay/etc/uci-defaults/zz-netis-nx31-dnsmasq-reload',
     'overlay/etc/uci-defaults/zz-netis-nx31-luci-password-banner',
     'overlay/etc/uci-defaults/zz-netis-nx31-sing-box',
+    'overlay/lib/upgrade/keep.d/netis-nx31-luci-tls',
     'overlay/usr/lib/openwrt-builder/dnsmasq-reload',
+    'overlay/usr/lib/openwrt-builder/init-wifi',
+    'overlay/usr/lib/openwrt-builder/restored-configs.sh',
     'overlay/usr/lib/openwrt-builder/sing-box-1.14.jq',
 ):
-    relative = Path(name)
-    add_file(netis / relative)
+    add_file(netis / name)
 
 for name in (
     'build-source.sh', 'check-repository-versions.sh', 'collect-artifacts.py',
     'compare-repository-versions.py', 'configure-addons.sh', 'INSTALLATION.md',
-    'packages-default.txt', 'packages-vendor-optional.txt',
+    'openwrt-25.12.pem', 'packages-default.txt', 'packages-vendor-optional.txt',
     'packages.txt', 'prepare-board.sh', 'prepare-device-defaults.py',
-    'run-gui-build.sh', 'stage-uboot-mmc-timeout.sh', 'uboot-mmc-timeout.patch',
-    'verify-source-packages.py',
+    'run-gui-build.sh', 'stage-pairing-profile.sh', 'stage-uboot-mmc-timeout.sh', 'uboot-mmc-timeout.patch',
+    'stage-uboot-bpi-led-off.sh', 'uboot-bpi-r4-pro-8x-led-off.patch',
+    'verify-source-packages.py', 'defaults/85-nx-lan-service-route', 'defaults/86-nx-bpi-wan-mac',
+    'defaults/nx-bpi-led-off', 'defaults/999z-nx-bpi-led-defaults.patch',
+    'defaults/999z-nx-bpi-vproc.patch',
+    'defaults/nx-bpi-ipv4-only', 'defaults/99-nx-bpi-ipv4-only', 'defaults/99-nx-bpi-ipv4-only.conf',
+    'defaults/fstab', 'defaults/10-nx-bpi-fstab', 'defaults/001-optional-extroot-fstab.patch',
+    'defaults/12-nx-bpi-emmc-gpt',
 ):
     add_file(bpi / name)
 

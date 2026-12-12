@@ -9,6 +9,9 @@
 /.venv/
 /build/
 /dist/
+/catalog/bpi-public-discovery.json
+/catalog/netis-wifi.psk
+*.nx-local-tmp
 __pycache__/
 .pytest_cache/
 .ruff_cache/

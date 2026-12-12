@@ -33,9 +33,9 @@ clone_resolved() {
 # Keep toolchain and kernel build artifacts reusable when VPN packages change.
 SOURCE_DIR="$SOURCE_ROOT/openwrt-$VERSION-stage44"
 previous_buildroot="$SOURCE_ROOT/openwrt-$VERSION-stage39-0.7.24-v1.14.4-r28"
-if [ "${NX_CONTROLLER_SOURCE:-0}" = 1 ]; then
-    nx_controller_buildroot="$(mktemp -d "$SOURCE_ROOT/.build-XXXXXXXXXX")"
-    SOURCE_DIR="$nx_controller_buildroot/openwrt-$VERSION"
+if [ "${NX_CONTROLLER_SOURCE:-0}" = 1 ] || [ -n "$WIFI_FLAVOR" ]; then
+    isolated_buildroot="$(mktemp -d "$SOURCE_ROOT/.build-XXXXXXXXXX")"
+    SOURCE_DIR="$isolated_buildroot/openwrt-$VERSION"
 elif [ ! -e "$SOURCE_DIR" ] && [ -d "$previous_buildroot/.git" ]; then
     SOURCE_DIR="$previous_buildroot"
 fi
@@ -46,6 +46,7 @@ if [ "${NX_CONTROLLER_SOURCE:-0}" = 1 ]; then
     # start empty in each strict build.
     mkdir -p "$SOURCE_ROOT/dl"
     ln -s "$SOURCE_ROOT/dl" dl
+    install -m 0644 "$ROOT/patches/800-crond-job-start-debug.patch" package/utils/busybox/patches/
 fi
 [ -x ./scripts/feeds ] || fail 'OpenWrt source checkout is missing scripts/feeds.'
 [ -s feeds.conf.default ] || fail 'OpenWrt source checkout is missing feeds.conf.default.'
@@ -303,12 +304,20 @@ fi
 
 # This mode compiles AmneziaWG locally. Keep the release's official kmod
 # repository and omit ImageBuilder's third-party binary AWG feed and key.
-source "$ROOT/stage-overlay.sh"
 stage_netis_overlay "$OVERLAY" "$SOURCE_DIR/files" --delete --delete-excluded \
     --exclude=/etc/openwrt-builder/backup-OpenWrt.tar.gz \
+    --exclude=/etc/openwrt-builder/netis-personal \
     --exclude=/etc/apk/repositories.d/customfeeds.list \
     --exclude=/etc/apk/keys/awg-openwrt-feed.pem \
     --exclude=/usr/lib/podkop/sing_box_config_manager.sh
+if [ -n "$enrollment_profile" ]; then
+    install -d -m 0700 "$SOURCE_DIR/files/etc/nx-enrollment"
+    install -m 0600 "$enrollment_profile" "$SOURCE_DIR/files/etc/nx-enrollment/profile.json"
+fi
+if [ -n "$discovery_profile" ]; then
+    install -d -m 0755 "$SOURCE_DIR/files/etc/nx-discovery"
+    install -m 0644 "$discovery_profile" "$SOURCE_DIR/files/etc/nx-discovery/profile.json"
+fi
 if grep -Fqx 'CONFIG_PACKAGE_podkop=y' .config; then
     python3 "$ROOT/prepare-podkop-config.py" \
         "$LOCAL_FEEDS/podkop/podkop/files/usr/lib/sing_box_config_manager.sh" \
@@ -319,8 +328,8 @@ if [ "${NX_CONTROLLER_SOURCE:-0}" != 1 ]; then
     printf '%s\n' "$official_kmods_repository" > "$SOURCE_DIR/files/etc/apk/repositories.d/openwrt-kmods.list"
 fi
 BACKUP_IN_IMAGE="$SOURCE_DIR/files/etc/openwrt-builder/backup-OpenWrt.tar.gz"
-if [ -s "$BACKUP_ARCHIVE" ]; then
-    mkdir -p "$(dirname "$BACKUP_IN_IMAGE")"
+if [ "${NX_CONTROLLER_SOURCE:-0}" != 1 ] && [ -s "$BACKUP_ARCHIVE" ]; then
+    mkdir -m 700 -p "$(dirname "$BACKUP_IN_IMAGE")"
     python3 "$ROOT/validate-backup.py" "$BACKUP_ARCHIVE" --sanitize-to "$BACKUP_IN_IMAGE"
     printf 'Optional backup archive will be embedded and restored on first boot.\n'
 fi
