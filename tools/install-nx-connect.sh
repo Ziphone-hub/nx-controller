@@ -4,6 +4,7 @@ set -eu
 umask 077
 
 usage() {
+    echo 'NX Connect for OpenWrt'
     echo 'Usage: sh install-nx-connect.sh [--check] [bundle-directory | https://host/directory]'
     echo 'By default, look for the matching release archive next to this script.'
 }
@@ -48,7 +49,7 @@ fi
 work=$(mktemp -d /tmp/nx-connect.XXXXXXXX)
 trap 'rm -rf "$work"' 0
 trap 'exit 1' HUP INT TERM
-printf 'OpenWrt %s (%s) -> %s\n' "$release" "$manager" "$archive"
+printf 'NX Connect | OpenWrt %s (%s) -> %s\n' "$release" "$manager" "$archive"
 case $source_dir in
     https://?*)
         wget -O "$work/bundle.tar.gz" "${source_dir%/}/$archive" || fail "Could not download $archive."

@@ -1,4 +1,4 @@
-# Подключение роутера OpenWrt к NX Controller
+# NX Connect для OpenWrt
 
 [Установщик](../tools/install-nx-connect.sh) добавляет клиент регистрации и WireGuard на работающий роутер. Для подключения нужен комплект, выпущенный для вашего BPI. Установщик выбирает архив по версии OpenWrt. Эти комплекты предназначены для `mediatek/filogic` с архитектурой `aarch64_cortex-a53`.
 
