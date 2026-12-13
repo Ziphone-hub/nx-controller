@@ -11,6 +11,7 @@ WSL, запуск из исходников и упаковка Windows EXE. Д�
 
 ## Документация
 
+- [Установка клиента на OpenWrt Filogic из IPK или APK](docs/install-nx-connect-ru.md)
 - [Настройка контроллера и агента](nx-controller/README.md)
 - [Хранилище, резервное копирование и восстановление BPI](nx-controller/BACKUP-RU.md)
 - [Техническое задание NX Controller v3.0](docs/specification/TECHNICAL_SPECIFICATION.md)
