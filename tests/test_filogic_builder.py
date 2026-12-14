@@ -40,6 +40,9 @@ class FilogicBuilderTests(unittest.TestCase):
                 (web / "README-RU.md").touch()
                 (Path(output) / "install-nx-connect.sh").touch()
                 personal = Path(output) / "install-my-nx-connect.sh"
+                cmd = Path(output) / "nx-connect.cmd"
+                cmd.write_bytes(b"fixture command")
+                cmd.with_suffix(".cmd.sha256").write_text(f"{hashlib.sha256(cmd.read_bytes()).hexdigest()}  nx-connect.cmd\n")
                 personal.write_bytes(b"fixture launcher")
                 (Path(output) / (personal.name + ".sha256")).write_text(
                     f"{hashlib.sha256(personal.read_bytes()).hexdigest()}  {personal.name}\n"
@@ -90,6 +93,12 @@ class FilogicBuilderTests(unittest.TestCase):
             web_key.rename(web_key.with_name("different-owner.pem"))
             self.assertIsNone(engine.latest_filogic_directory("both", profile))
             web_key.with_name("different-owner.pem").rename(web_key)
+            command = engine.result_directory / "nx-connect.cmd"
+            command.unlink()
+            self.assertIsNone(engine.latest_filogic_directory("both", profile))
+            command.with_suffix(".cmd.sha256").unlink()
+            self.assertEqual(engine.latest_filogic_directory("both", profile), engine.result_directory)
+            self.assertFalse(engine._verified_filogic_packages(engine.result_directory, "both", require_windows_command=True))
             profile.write_bytes(b"a different profile")
             self.assertIsNone(engine.latest_filogic_directory("both", profile))
 

@@ -5,6 +5,7 @@ nx-controller/** text=auto eol=lf
 engine/** text=auto eol=lf
 tools/*.sh text eol=lf
 tools/*.sh.in text eol=lf
+tools/*.cmd.in text eol=lf
 tools/luci/** text eol=lf
 *.bat text eol=crlf
 *.patch text eol=lf whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab

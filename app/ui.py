@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from engine import BuildEngine
+from nx_console_command import show_router_console_command
 from netis_wifi import read_wifi_psk
 
 STYLE = """
@@ -496,10 +497,14 @@ class MainWindow(QMainWindow):
         result.addWidget(self.latest_output_label)
         self.open_output = QPushButton("Открыть результат")
         self.open_output.clicked.connect(self._open_output)
+        self.console_command = QPushButton("Команда для консоли роутера")
+        self.console_command.hide()
+        self.console_command.clicked.connect(self._show_console_command)
         open_all = QPushButton("Все сборки")
         open_all.clicked.connect(self._open_all_output)
         output_row = QHBoxLayout()
         output_row.addWidget(self.open_output)
+        output_row.addWidget(self.console_command)
         output_row.addWidget(open_all)
         output_row.addStretch()
         result.addLayout(output_row)
@@ -909,7 +914,7 @@ class MainWindow(QMainWindow):
             self.build_method_hint.setText(
                 "Сборщик проверит выпуски OpenWrt и добавит в архив зависимости для ядра выбранной версии."
             )
-            install_hint = "Для установки из командной строки скопируйте install-my-nx-connect.sh на роутер. Для установки через браузер откройте папку LuCI."
+            install_hint = "Чтобы установить клиент по SSH, запустите в Windows nx-connect.cmd с адресом роутера. Для установки через браузер откройте папку LuCI."
             self.build_button.setText("Собрать пакеты NX Connect")
         elif mode == "nx-discovery-source":
             self.build_method_hint.setText(
@@ -975,6 +980,15 @@ class MainWindow(QMainWindow):
         )
         self.latest_output_label.setToolTip(str(directory) if directory else "")
         self.open_output.setEnabled(directory is not None)
+        self.console_command.setVisible(
+            self.build_method.currentData() == "nx-connect" and directory is not None
+            and (directory / "install-my-nx-connect.sh").is_file()
+            and (directory / "install-my-nx-connect.sh.sha256").is_file()
+        )
+
+    def _show_console_command(self):
+        if self.latest_output is not None and self.build_method.currentData() == "nx-connect":
+            show_router_console_command(self, self.latest_output)
 
     def _open_output(self):
         if self.latest_output is not None and self.latest_output.is_dir():

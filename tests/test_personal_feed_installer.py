@@ -42,6 +42,14 @@ class PersonalInstallerTests(unittest.TestCase):
                 self.assertEqual(archive.extractfile(path.name).read(), path.read_bytes())
         self.assertNotIn(b"@RELEASE_CASES@", script)
         self.assertNotIn(b"@FEED_INSTALLER@", script)
+        command = (self.root / "nx-connect.cmd").read_bytes()
+        header = command[:-len(script)]
+        self.assertTrue(command.endswith(script))
+        line = header.count(b"\n") + 1
+        self.assertIn(f"tail -n +{line} ".encode(), header)
+        self.assertIn(expected.encode(), header)
+        self.assertEqual((self.root / "nx-connect.cmd.sha256").read_text().split(),
+                         [hashlib.sha256(command).hexdigest(), "nx-connect.cmd"])
 
     def test_extra_file_is_never_embedded(self):
         (self.feed / "private.key").write_text("fixture")

@@ -7,6 +7,7 @@ import hashlib
 import io
 from pathlib import Path
 import re
+import shutil
 import tarfile
 import tempfile
 
@@ -77,6 +78,22 @@ def generate(repository, target, releases):
         staged.replace(target)
     checksum = hashlib.sha256(target.read_bytes()).hexdigest()
     target.with_name(target.name + ".sha256").write_text(f"{checksum}  {target.name}\n", encoding="ascii", newline="\n")
+    write_ssh_command(target, checksum)
+
+
+def write_ssh_command(installer, checksum):
+    template = (TOOLS / "nx-connect.cmd.in").read_text(encoding="ascii").rstrip("\n") + "\n"
+    payload_line = template.count("\n") + 1
+    header = template.replace("@INSTALLER_SHA256@", checksum).replace("@PAYLOAD_LINE@", str(payload_line))
+    command = installer.with_name("nx-connect.cmd")
+    with tempfile.TemporaryDirectory(dir=command.parent) as temp:
+        staged = Path(temp) / command.name
+        with staged.open("wb") as stream, installer.open("rb") as payload:
+            stream.write(header.replace("\n", "\r\n").encode("ascii"))
+            shutil.copyfileobj(payload, stream)
+        digest = hashlib.sha256(staged.read_bytes()).hexdigest()
+        staged.replace(command)
+    command.with_name(command.name + ".sha256").write_text(f"{digest}  {command.name}\n", encoding="ascii", newline="\n")
 
 
 if __name__ == "__main__":

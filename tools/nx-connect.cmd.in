@@ -1,0 +1,30 @@
+@echo off
+setlocal EnableExtensions DisableDelayedExpansion
+set "nx_host=%~1"
+set "nx_config=%~2"
+set "nx_extra=%~3"
+set "nx_self=%~f0"
+set "nx_ssh=%SystemRoot%\System32\OpenSSH\ssh.exe"
+setlocal EnableDelayedExpansion
+if not defined nx_host goto usage
+if defined nx_extra goto usage
+if "!nx_host:~0,5!"=="root@" set "nx_host=!nx_host:~5!"
+if not defined nx_host goto usage
+if "!nx_host:~0,1!"=="-" goto usage
+if "!nx_host:~0,1!"=="." goto usage
+for /f "eol=. delims=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.:" %%G in ("!nx_host!") do goto usage
+if not exist "!nx_ssh!" (
+    >&2 echo Windows OpenSSH Client is required.
+    exit /b 2
+)
+set "nx_remote=set -eu; umask 077; t=$(mktemp /tmp/nx-connect-ssh.XXXXXXXX); trap 'rm -f $t' 0; trap 'exit 1' HUP INT TERM; tail -n +@PAYLOAD_LINE@ >$t; printf '%%s  %%s\n' @INSTALLER_SHA256@ $t | sha256sum -c -; sh $t"
+if defined nx_config (
+    "!nx_ssh!" -T -F "!nx_config!" -l root -- "!nx_host!" "!nx_remote!" <"!nx_self!"
+) else (
+    "!nx_ssh!" -T -l root -- "!nx_host!" "!nx_remote!" <"!nx_self!"
+)
+exit /b !errorlevel!
+
+:usage
+>&2 echo Usage: nx-connect.cmd ROUTER [SSH_CONFIG_FILE]
+exit /b 2

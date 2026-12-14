@@ -35,7 +35,7 @@ for name in (
     'tools/filogic-release.py', 'tools/filogic-offline.py', 'tools/install-bpi-connect.sh',
     'tools/install-nx-connect.sh', 'tools/filogic-luci.py', 'tools/filogic-luci-apk.py',
     'tools/filogic-feed.py', 'tools/install-nx-connect-feed.sh', 'tools/make-nx-connect-installer.py',
-    'tools/nx-connect-personal.sh.in', 'docs/filogic-repository-ru.md',
+    'tools/nx-connect-personal.sh.in', 'tools/nx-connect.cmd.in', 'docs/filogic-repository-ru.md',
     'docs/filogic-packages-ru.md', 'docs/filogic-luci-ru.md',
 ):
     add_file(Path(name))

@@ -678,7 +678,7 @@ class BuildEngine(WSLSetupMixin):
         return self._run_build("netis-nx31", "imagebuilder", 24 * 3600)
 
     @staticmethod
-    def _verified_filogic_packages(directory, package_format):
+    def _verified_filogic_packages(directory, package_format, *, require_windows_command=False):
         series = {"ipk": "24.10", "apk": "25.12"}
         formats = series if package_format == "both" else (package_format,)
         web = directory / "LuCI"
@@ -687,6 +687,10 @@ class BuildEngine(WSLSetupMixin):
         try:
             if not _verified_checksum_file(directory / "install-my-nx-connect.sh"):
                 return False
+            command = directory / "nx-connect.cmd"
+            if require_windows_command or command.exists() or command.with_suffix(".cmd.sha256").exists():
+                if not _verified_checksum_file(command):
+                    return False
         except (OSError, UnicodeError):
             return False
         for fmt in formats:
@@ -782,7 +786,7 @@ class BuildEngine(WSLSetupMixin):
                                   lines[-1] if lines else "")
                     return False, f"Сборка NX Connect завершилась с кодом {code}. {detail}\nЖурнал — {journal}"
                 self.progress(95)
-                if not self._verified_filogic_packages(pending, package_format):
+                if not self._verified_filogic_packages(pending, package_format, require_windows_command=True):
                     return False, "Проверка комплекта NX Connect для LuCI и SSH завершилась ошибкой. Проверьте файлы и контрольные суммы."
                 (pending / "build.log").write_text("\n".join(lines) + "\n", encoding="utf-8")
                 pending.rename(output)

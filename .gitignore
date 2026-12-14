@@ -1,6 +1,8 @@
 /output/
 install-my-nx-connect.sh
 install-my-nx-connect.sh.sha256
+nx-connect.cmd
+nx-connect.cmd.sha256
 **/Repository/releases/
 /backups/
 /logs/
