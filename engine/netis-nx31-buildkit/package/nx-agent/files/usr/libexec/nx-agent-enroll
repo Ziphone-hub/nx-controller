@@ -8,7 +8,11 @@ enrollment_validate_input() {
     local metadata
     metadata="$(stat -c '%s' "$enrollment_input")" || return 1
     [ "$metadata" -gt 0 ] && [ "$metadata" -le 16384 ] || return 1
-    [ "$(cat "$enrollment_board" 2>/dev/null)" = netis,nx31 ] || return 1
+    if [ "$standalone" = 1 ]; then
+        [ "$(ubus call system board | jsonfilter -e '@.release.target')" = mediatek/filogic ] || return 1
+    else
+        [ "$(cat "$enrollment_board" 2>/dev/null)" = netis,nx31 ] || return 1
+    fi
     [ "$(enrollment_field version)" = 1 ]
 }
 
@@ -50,7 +54,11 @@ discovery_load() {
     [ ! -L "$parent" ] && [ -d "$parent" ] || return 1
     case "$(stat -c '%u:%a' "$parent" 2>/dev/null)" in 0:700|0:755) ;; *) return 1 ;; esac
     public_ca_file "$discovery_profile" && enrollment_validate_input || return 1
-    enrollment_mac="$(cat "$enrollment_wan_mac" 2>/dev/null)" && [ -n "$enrollment_mac" ] || return 1
+    if [ "$standalone" = 1 ]; then
+        enrollment_mac="$(read_wan_mac)" || return 1
+    else
+        enrollment_mac="$(cat "$enrollment_wan_mac" 2>/dev/null)" && [ -n "$enrollment_mac" ] || return 1
+    fi
     enrollment_load_connection
 }
 
@@ -88,7 +96,7 @@ enrollment_prepare_state() {
     fi
     case "$enabled:$origin:$wan_device" in
         0::) ;;
-        "1:$enrollment_origin:eth1") ;;
+        "1:$enrollment_origin:$enrollment_device") ;;
         *) return 1 ;;
     esac
 }
@@ -96,7 +104,7 @@ enrollment_prepare_state() {
 enrollment_configure() {
     enrollment_store "$registration_ca" "$enrollment_ca" || return 1
     if [ "$enabled" = 0 ]; then
-        configure already_locked 1 "$enrollment_origin" eth1 || return 1
+        configure already_locked 1 "$enrollment_origin" "$enrollment_device" || return 1
         read_settings
     fi
 }

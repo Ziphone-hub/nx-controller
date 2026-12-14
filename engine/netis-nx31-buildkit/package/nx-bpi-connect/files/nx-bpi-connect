@@ -1,0 +1,26 @@
+#!/bin/sh
+set -eu
+case "${1-}" in
+    status) exec /usr/sbin/nx-agent status ;;
+    disable)
+        /usr/sbin/nx-agent standalone-pause
+        /etc/init.d/nx-bpi-connect stop
+        ;;
+    enable)
+        /usr/sbin/nx-agent standalone-claim
+        /usr/sbin/nx-agent standalone-resume
+        /etc/init.d/nx-bpi-connect enable
+        /etc/init.d/nx-bpi-connect start
+        ;;
+    worker)
+        while :; do
+            # Existing NX cron jobs normally provide both periodic operations.
+            if ! /etc/init.d/cron running >/dev/null 2>&1; then
+                /usr/sbin/nx-agent tick || :
+                /usr/libexec/nx-wireguard-openwrt retry || :
+            fi
+            sleep 30
+        done
+        ;;
+    *) echo 'Usage: nx-bpi-connect {status|disable|enable}' >&2; exit 2 ;;
+esac

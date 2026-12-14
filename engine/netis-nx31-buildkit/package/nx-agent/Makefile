@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=nx-agent
 PKG_VERSION:=0.3.0
-PKG_RELEASE:=8
+PKG_RELEASE:=9
 PKG_BUILD_DEPENDS:=golang/host
 PKG_FILE_DEPENDS:=$(CURDIR)/files $(CURDIR)/src
 

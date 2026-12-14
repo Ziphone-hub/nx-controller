@@ -21,6 +21,12 @@ enrollment_profile=/etc/nx-enrollment/profile.json
 enrollment_marker=$state_dir/enrollment.sha256
 discovery_profile=/etc/nx-discovery/profile.json
 discovery_marker=$state_dir/discovery.sha256
+standalone_profile=/usr/share/nx-bpi-connect/profile.json
+standalone_control=/usr/libexec/nx-bpi-connect-control
+standalone_owner=$state_dir/standalone.sha256
+standalone_paused=$state_dir/standalone.paused
+standalone=0
+enrollment_device=eth1
 enrollment_helper=/usr/libexec/nx-agent-enroll
 enrollment_board=/tmp/sysinfo/board_name
 enrollment_wan_mac=/sys/class/net/eth1/address
@@ -100,7 +106,7 @@ lock_identity() {
 
     # Lock the directory itself, so no lock file can enter sysupgrade backups.
     exec 9<"$state_dir" || fail 'could not open the state directory'
-    if ! flock -n -x 9; then
+    if ! flock -w "${1:-0}" -x 9; then
         printf 'nx-agent: another operation is already running\n' >&2
         exit 75
     fi
@@ -276,6 +282,7 @@ status() {
         registration_error=
         if [ "$enabled:$origin:$wan_device" = 0:: ] && [ "$identity" != invalid ] &&
             public_ca_file "$discovery_profile" &&
+            { [ "$standalone" = 0 ] || ! file_exists "$standalone_paused"; } &&
             ! file_exists "$enrollment_profile" && ! file_exists "$enrollment_marker" &&
             ! file_exists "$registration_file" && ! file_exists "$registration_ca" &&
             ! file_exists "$token_file" && ! file_exists "$poll_file" &&
@@ -302,7 +309,7 @@ status() {
                     registration=registered
                     registration_error=
                     extra=",\"address\":\"$saved_address\""
-                    if [ "$wan_device" = eth1 ] && public_ca_file "$discovery_profile"; then
+                    if [ "$wan_device" = "$enrollment_device" ] && public_ca_file "$discovery_profile"; then
                         profile_origin="$(jsonfilter -i "$discovery_profile" -e '@.controller_url' 2>/dev/null)"
                         [ "${profile_origin%/}" != "$origin" ] || discovery_json=true
                     fi
@@ -363,7 +370,7 @@ call_registration_client() {
 
 provision_discovery_luci() {
     local device_mac="$1" device_key="$2" address="$3" retry_at=0 interval=300 profile_origin profile_ca plan
-    [ "$wan_device" = eth1 ] && [ "$(cat "$enrollment_board" 2>/dev/null)" = netis,nx31 ] &&
+    [ "$standalone" = 0 ] && [ "$wan_device" = eth1 ] && [ "$(cat "$enrollment_board" 2>/dev/null)" = netis,nx31 ] &&
         public_ca_file "$discovery_profile" && secure_file "$enrollment_jobs_ca" &&
         [ "$(uci -q get nx_wireguard.main.job_ca_file)" = "$enrollment_jobs_ca" ] &&
         ! file_exists "$enrollment_plan.job.json" && [ -x "$registration_client" ] || return 0
@@ -408,6 +415,7 @@ tick() {
     fi
     lock_identity
     ensure_dir "$run_dir" || fail 'could not initialize the runtime state directory'
+    if [ "$standalone" = 1 ] && file_exists "$standalone_paused"; then return 0; fi
     read_settings
     if file_exists "$discovery_marker"; then
         [ -r "$enrollment_helper" ] || return 0
@@ -605,7 +613,19 @@ configure() (
 [ "$(id -u)" -eq 0 ] || fail 'run as root'
 command=$1
 shift
+if secure_file "$standalone_owner" && ! file_exists "$discovery_profile" &&
+    ! file_exists "$enrollment_profile" && ! file_exists "$enrollment_marker"; then
+    standalone=1
+    discovery_profile=$standalone_profile
+    # An empty device tells read_wan_mac to resolve the current WAN via netifd.
+    enrollment_device=
+fi
 case "$command" in
+    standalone-claim|standalone-pause|standalone-resume)
+        [ "$#" -eq 0 ] && [ -r "$standalone_control" ] || exit 2
+        . "$standalone_control"
+        standalone_control_command "$command"
+        ;;
     configure)
         [ "$#" -eq 2 ] || [ "$#" -eq 3 ] || exit 2
         configure acquire "$@"

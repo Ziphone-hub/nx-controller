@@ -30,19 +30,30 @@ if (re.search(r"^[ \t]*(?:option|list)\s+['\"]?(?:key|sae_password|wpa_psk_file)
         or template.count("option disabled '1'") != 2 or template.count("option ssid 'Netis'") != 2):
     raise ValueError('The Netis template must leave both radios off until a device password is generated')
 add_file(Path('catalog/devices.json'))
+for name in (
+    'tools/build-filogic-release.sh', 'tools/build-filogic-packages.sh', 'tools/bundle-filogic-packages.py',
+    'tools/filogic-release.py', 'tools/filogic-offline.py', 'tools/install-bpi-connect.sh',
+    'tools/install-nx-connect.sh', 'docs/filogic-packages-ru.md',
+):
+    add_file(Path(name))
 add_file(Path('app/netis_wifi.py'))
-# The personal inputs are created locally by tools/prepare-builder-inputs.py.
-check_wifi = run_path(str(root / 'app/netis_wifi.py'))['read_wifi_psk']
-check_wifi(root)
-add_file(Path('catalog/netis-wifi.psk'))
+# Firmware profiles are optional when distributing the standalone package builder.
+wifi_input = Path('catalog/netis-wifi.psk')
+if (root / wifi_input).exists():
+    check_wifi = run_path(str(root / 'app/netis_wifi.py'))['read_wifi_psk']
+    check_wifi(root)
+    add_file(wifi_input)
 verify_keys = run_path(str(root / 'tools/prepare-builder-inputs.py'))
 for relative, expected in verify_keys['SIGNING_KEYS'].values():
-    verify_keys['read_signing_key'](root / relative, expected)
+    if (root / relative).exists():
+        verify_keys['read_signing_key'](root / relative, expected)
+        add_file(relative)
 
 pairing_profile = Path('catalog/bpi-public-discovery.json')
-validate_profile = run_path(str(root / netis / 'validate-enrollment-profile.py'))['validate_profile']
-validate_profile((root / pairing_profile).read_bytes(), datetime.now(timezone.utc), discovery=True)
-add_file(pairing_profile)
+if (root / pairing_profile).exists():
+    validate_profile = run_path(str(root / netis / 'validate-enrollment-profile.py'))['validate_profile']
+    validate_profile((root / pairing_profile).read_bytes(), datetime.now(timezone.utc), discovery=True)
+    add_file(pairing_profile)
 add_file(Path('engine/reset-and-restore.sh'))
 add_file(netis / wireless_defaults)
 
@@ -60,7 +71,6 @@ for name in (
     'verify-imagebuilder-packages.py', 'versions.conf',
     'patches/netis-nx31-ubootenv-layout.patch',
     'patches/800-crond-job-start-debug.patch',
-    'overlay/etc/apk/keys/awg-openwrt-feed.pem',
     'overlay/etc/apk/repositories.d/customfeeds.list',
     'overlay/etc/hotplug.d/iface/99-netis-nx31-ipv4-only',
     'overlay/etc/hotplug.d/net/99-netis-nx31-ipv4-only',
@@ -81,7 +91,7 @@ for name in (
 for name in (
     'build-source.sh', 'check-repository-versions.sh', 'collect-artifacts.py',
     'compare-repository-versions.py', 'configure-addons.sh', 'INSTALLATION.md',
-    'openwrt-25.12.pem', 'packages-default.txt', 'packages-vendor-optional.txt',
+    'packages-default.txt', 'packages-vendor-optional.txt',
     'packages.txt', 'prepare-board.sh', 'prepare-device-defaults.py',
     'run-gui-build.sh', 'stage-pairing-profile.sh', 'stage-uboot-mmc-timeout.sh', 'uboot-mmc-timeout.patch',
     'stage-uboot-bpi-led-off.sh', 'uboot-bpi-r4-pro-8x-led-off.patch',
@@ -95,7 +105,7 @@ for name in (
     add_file(bpi / name)
 
 for kit, packages in (
-    (netis, ('nx-agent', 'luci-app-nx-agent', 'nx-wireguard-openwrt')),
+    (netis, ('nx-agent', 'luci-app-nx-agent', 'nx-wireguard-openwrt', 'nx-bpi-connect')),
     (bpi, ('nx-controller', 'luci-app-nx-controller', 'nx-backup')),
 ):
     for package in packages:

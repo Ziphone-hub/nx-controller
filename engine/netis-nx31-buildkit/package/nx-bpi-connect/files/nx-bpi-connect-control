@@ -1,0 +1,72 @@
+# Sourced by nx-agent under the local administrator's identity.
+
+standalone_control_command() {
+    local action="$1" digest wanted path expected_origin service_enabled
+    # Removal of an unconfigured package must not adopt a tunnel on the way out.
+    if [ "$action" = standalone-pause ] && ! file_exists "$standalone_owner"; then return 0; fi
+    lock_identity 45
+    read_settings
+    public_ca_file "$standalone_profile" || fail 'missing standalone discovery profile'
+    digest="$(sha256sum "$standalone_profile")" || return 1
+    digest=${digest%% *}
+    if file_exists "$standalone_owner"; then
+        secure_file "$standalone_owner" && [ "$(cat "$standalone_owner")" = "$digest" ] ||
+            fail 'the installed profile differs from the profile that owns this enrollment'
+    else
+        [ "$action" = standalone-claim ] || fail 'no standalone enrollment exists'
+    fi
+    [ "$(ubus call system board | jsonfilter -e '@.release.target')" = mediatek/filogic ] &&
+        ! file_exists /etc/config/nx_controller && ! file_exists "$enrollment_profile" &&
+        ! file_exists "$enrollment_marker" || fail 'a Filogic client with no BPI controller or invitation is required'
+    [ "$discovery_profile" = "$standalone_profile" ] || ! file_exists "$discovery_profile" ||
+        fail 'a firmware discovery profile is already present'
+    [ "$(uci -q get nx_wireguard.main.plan_file)" = "$enrollment_plan" ] &&
+        [ "$(uci -q get nx_wireguard.main.job_ca_file)" = "$enrollment_jobs_ca" ] &&
+        [ -z "$(uci -q get nx_wireguard.main.key_file)" ] &&
+        [ "$(uci -q get nx_wireguard.main.wan_network)" = wan ] ||
+        fail 'an existing NX configuration owns these settings'
+    if ! file_exists "$standalone_owner"; then
+        [ -z "$(uci -q changes nx_wireguard)" ] && [ -z "$(uci -q changes nx_agent)" ] ||
+            fail 'commit or discard the pending NX settings first'
+        [ "$enabled:$origin:$wan_device" = '0::' ] && [ "$(uci -q get nx_wireguard.main.enabled)" = 0 ] &&
+            [ "$(uci -q get nx_wireguard.main.jobs_enabled)" = 0 ] &&
+            ! ip link show dev nxsvc >/dev/null 2>&1 || fail 'an existing NX configuration is active'
+        for path in "$registration_ca" "$registration_file" "$poll_file" "$token_file" "$discovery_marker" \
+                    "$enrollment_plan" "$enrollment_plan.job.json" "$enrollment_jobs_ca"; do
+            ! file_exists "$path" || fail 'existing NX enrollment data was retained'
+        done
+        ! file_exists "$private_key" || read_public_key >/dev/null || fail 'existing NX key is invalid'
+        write_fields "$standalone_owner" "$digest" || return 1
+    fi
+    [ "$action" != standalone-claim ] || return 0
+    expected_origin="$(jsonfilter -i "$standalone_profile" -e '@.controller_url')" || return 1
+    [ -z "$wan_device" ] && { [ -z "$origin" ] || [ "$origin" = "${expected_origin%/}" ]; } ||
+        fail 'the NX configuration is now managed separately'
+    [ -z "$(uci -q changes nx_wireguard)" ] && [ -z "$(uci -q changes nx_agent)" ] ||
+        fail 'commit or discard the pending NX settings first'
+    if file_exists "$standalone_paused"; then
+        secure_file "$standalone_paused" || return 1
+        wanted="$(cat "$standalone_paused")" || return 1
+    elif [ "$action" = standalone-pause ]; then
+        wanted="$(uci -q get nx_wireguard.main.enabled)" || return 1
+        write_fields "$standalone_paused" "$wanted" || return 1
+    else
+        return 0
+    fi
+    case "$wanted" in 0|1) ;; *) return 1 ;; esac
+    if [ "$action" = standalone-pause ]; then
+        configure already_locked 0 "$origin" "" || return 1
+        service_enabled="$(uci -q get nx_wireguard.main.enabled)" || return 1
+        if [ "$service_enabled" = 1 ]; then
+            uci -q set nx_wireguard.main.enabled=0 && uci -q commit nx_wireguard || return 1
+        fi
+        [ "$wanted" = 0 ] || "$enrollment_service" stop
+    else
+        if [ -n "$origin" ]; then configure already_locked 1 "$origin" "" || return 1; fi
+        if [ "$wanted" = 1 ]; then
+            uci -q set nx_wireguard.main.enabled=1 && uci -q commit nx_wireguard || return 1
+            "$enrollment_service" start || logger -t nx-bpi-connect 'Waiting for the WAN to restore the tunnel'
+        fi
+        rm -f -- "$standalone_paused"
+    fi
+}

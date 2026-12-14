@@ -122,7 +122,7 @@ class BuildEngine(WSLSetupMixin):
         "bash", "busybox", "bzip2", "ca-certificates", "ccache", "clang", "coreutils",
         "curl", "debianutils", "device-tree-compiler", "diffutils", "findutils", "grep", "gzip",
         "ecj", "fastjar", "file", "flex", "g++", "g++-multilib", "gcc-multilib",
-        "gawk", "gettext", "git", "gperf", "jq", "libelf-dev", "liblzma-dev",
+        "gawk", "gettext", "git", "gperf", "gpg", "gpgv", "openssl", "jq", "libelf-dev", "liblzma-dev",
         "libncurses-dev", "libssl-dev", "libtool", "libtool-bin", "libxml-parser-perl", "lld-19",
         "mercurial", "patch", "passwd", "perl", "python3", "python3-dev", "python3-pip",
         "python3-setuptools", "python3-venv", "python3-yaml", "rsync", "squashfs-tools", "subversion",
@@ -137,7 +137,7 @@ class BuildEngine(WSLSetupMixin):
         "awk", "basename", "bash", "bison", "busybox", "bzip2", "clang", "chmod", "chown",
         "cp", "curl", "date", "df", "diff", "egrep", "fdtget", "fdtput", "file", "find", "flex", "flock",
         "g++", "gcc", "getconf", "getopt", "git", "grep", "gzip", "hg", "id", "install", "jq", "ld.lld-19",
-        "make", "makeinfo", "md5sum", "mkdir", "mktemp", "patch", "perl", "python3", "realpath",
+        "gpg", "gpgv", "make", "makeinfo", "md5sum", "mkdir", "mktemp", "openssl", "patch", "perl", "python3", "realpath",
         "cmake", "pkg-config", "rm", "rsync", "sed", "seq", "sha256sum", "sort", "stat", "svn", "swig",
         "tar", "tee", "time", "touch", "unsquashfs", "unzip", "useradd", "wc", "wget", "which",
         "xargs", "xsltproc", "zstd",
@@ -528,7 +528,7 @@ class BuildEngine(WSLSetupMixin):
         # while forwarding argv, but C:/... remains unambiguous to wslpath.
         windows_input = str(windows_path).replace("\\", "/")
         result = subprocess.run(
-            [exe, "-d", ubuntu, "-u", "root", "--", "wslpath", "-u", "-a", windows_input],
+            [exe, "-d", ubuntu, "-u", "root", "--exec", "wslpath", "-u", "-a", windows_input],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=False,
             creationflags=CREATE_NO_WINDOW, timeout=45
         )
@@ -670,6 +670,104 @@ class BuildEngine(WSLSetupMixin):
 
     def build_nx31(self):
         return self._run_build("netis-nx31", "imagebuilder", 24 * 3600)
+
+    @staticmethod
+    def _verified_filogic_packages(directory, package_format):
+        series = {"ipk": "24.10", "apk": "25.12"}
+        formats = series if package_format == "both" else (package_format,)
+        for fmt in formats:
+            archives = list(directory.glob(f"NX-BPI-Connect-*-{fmt.upper()}.tar.gz"))
+            if len(archives) != 1:
+                return False
+            archive = archives[0]
+            if not re.fullmatch(rf"NX-BPI-Connect-{re.escape(series[fmt])}\.\d+-{fmt.upper()}\.tar\.gz", archive.name):
+                return False
+            sums = archive.with_name(archive.name + ".sha256")
+            try:
+                fields = sums.read_text(encoding="ascii").strip().split()
+                if (len(fields) != 2 or fields[1] != archive.name or not archive.stat().st_size
+                        or fields[0] != _file_sha256(archive)):
+                    return False
+            except (OSError, UnicodeError):
+                return False
+        return True
+
+    @property
+    def filogic_output(self):
+        return self.root / "output" / "nx-connect"
+
+    def latest_filogic_directory(self, package_format, discovery_profile):
+        try:
+            profile_id = _file_sha256(discovery_profile)[:16]
+            candidates = sorted(self.filogic_output.glob(f"nx-connect-{package_format}-{profile_id}-*"), reverse=True)
+            return next((directory for directory in candidates
+                         if self._verified_filogic_packages(directory, package_format)), None)
+        except OSError:
+            return None
+
+    def build_filogic_packages(self, package_format, discovery_profile):
+        """Build signed install archives for the selected local controller in WSL."""
+        self.result_directory = None
+        if package_format not in ("ipk", "apk", "both"):
+            return False, "Неизвестный формат пакетов NX Connect."
+        if discovery_profile is None or not Path(discovery_profile).is_file():
+            return False, "Выберите локальный открытый профиль BPI для NX Connect."
+        runner = self.root / "tools" / "build-filogic-release.sh"
+        if not runner.is_file():
+            return False, f"Отсутствует сценарий сборки пакетов {runner.name}."
+        try:
+            validator = runpy.run_path(str(self.root / "engine/netis-nx31-buildkit/validate-enrollment-profile.py"))
+            limit = validator["MAX_PROFILE_SIZE"]
+            with Path(discovery_profile).open("rb") as stream:
+                data = stream.read(limit + 1)
+            if not data or len(data) > limit:
+                return False, "Некорректный размер профиля BPI."
+            validator["validate_profile"](data, datetime.now().astimezone(), discovery=True)
+            profile_id = hashlib.sha256(data).hexdigest()[:16]
+            self.progress(5)
+            ok, message = self.prepare_wsl()
+            if not ok:
+                return False, message
+            exe = self._wsl_exe()
+            if not exe:
+                return False, "После подготовки не найден wsl.exe."
+            self.filogic_output.mkdir(parents=True, exist_ok=True)
+            stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+            dirname = f"nx-connect-{package_format}-{profile_id}-{stamp}-{uuid.uuid4().hex[:8]}"
+            output = self.filogic_output / dirname
+            with tempfile.TemporaryDirectory(prefix=".pending-", dir=self.filogic_output) as temporary:
+                pending = Path(temporary) / "result"
+                pending.mkdir()
+                profile = Path(temporary) / "discovery.json"
+                profile.write_bytes(data)
+                linux_runner, linux_profile, linux_output = (
+                    self._wsl_path(exe, "Ubuntu-24.04", path.resolve()) for path in (runner, profile, pending)
+                )
+                command = shlex.join(["bash", linux_runner, package_format, linux_profile, linux_output])
+                self.progress(10)
+                self.log("Сборка NX Connect для OpenWrt Filogic. Проверка выпусков, SDK и зависимостей.")
+                code, lines = self._stream_wsl_command(
+                    exe, "Ubuntu-24.04", "exec " + command + "\n", timeout=6 * 3600,
+                    label=f"nx-connect-{package_format}", user=self.BUILDER_USER,
+                )
+                if code:
+                    journal = self.root / "logs" / "builds" / f"{dirname}.log"
+                    journal.parent.mkdir(parents=True, exist_ok=True)
+                    journal.write_text("\n".join(lines) + "\n", encoding="utf-8")
+                    detail = next((line for line in reversed(lines)
+                                   if line.startswith(("ERROR:", "FAIL:", "NX Connect release check failed:"))),
+                                  lines[-1] if lines else "")
+                    return False, f"Сборка NX Connect завершилась с кодом {code}. {detail}\nЖурнал — {journal}"
+                self.progress(95)
+                if not self._verified_filogic_packages(pending, package_format):
+                    return False, "Не удалось подтвердить архивы NX Connect и их SHA-256."
+                (pending / "build.log").write_text("\n".join(lines) + "\n", encoding="utf-8")
+                pending.rename(output)
+            self.result_directory = output
+            self.progress(100)
+            return True, f"Пакеты NX Connect и зависимости сохранены в {output}"
+        except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
+            return False, f"Не удалось собрать пакеты NX Connect. {exc}"
 
     def build_from_source_nx31(self):
         return self._run_build("netis-nx31", "source", 36 * 3600)

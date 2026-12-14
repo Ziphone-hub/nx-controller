@@ -5,3 +5,5 @@
 /etc/nx-agent/registration-ca.pem
 /etc/nx-agent/enrollment.sha256
 /etc/nx-agent/discovery.sha256
+/etc/nx-agent/standalone.sha256
+/etc/nx-agent/standalone.paused

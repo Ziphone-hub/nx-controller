@@ -11,6 +11,10 @@ crontabs=/etc/crontabs
 root_tab=$crontabs/root
 job='* * * * * /usr/libexec/nx-wireguard-openwrt retry >/dev/null 2>&1'
 
+if [ ! -e "$crontabs" ] && [ ! -L "$crontabs" ]; then
+    [ "$1" = install ] || exit 0
+    mkdir -m 700 "$crontabs" || [ -d "$crontabs" ] || exit 1
+fi
 [ -d "$crontabs" ] && [ ! -L "$crontabs" ] && [ ! -L "$root_tab" ] || exit 1
 exec 9<"$crontabs" || exit 1
 attempt=0

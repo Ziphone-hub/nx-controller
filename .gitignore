@@ -10,6 +10,8 @@
 /build/
 /dist/
 /catalog/bpi-public-discovery.json
+/engine/netis-nx31-buildkit/package/nx-bpi-connect/files/profile.json
+/catalog/*discovery*.json
 /catalog/netis-wifi.psk
 *.nx-local-tmp
 __pycache__/

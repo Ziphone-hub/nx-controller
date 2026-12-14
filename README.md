@@ -10,6 +10,7 @@ NX Controller объединяет удалённые Netis NX31 в панели
 
 ## Документация
 
+- [Сборка пакетов NX Connect с зависимостями для OpenWrt Filogic](docs/filogic-packages-ru.md)
 - [Настройка контроллера и агента](nx-controller/README.md)
 - [Хранилище, резервное копирование и восстановление BPI](nx-controller/BACKUP-RU.md)
 - [Техническое задание NX Controller v3.0](docs/specification/TECHNICAL_SPECIFICATION.md)

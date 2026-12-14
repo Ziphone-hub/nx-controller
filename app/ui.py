@@ -117,7 +117,7 @@ class BuildThread(QThread):
     finished_result = Signal(bool, str, str)
 
     def __init__(self, root, version, build_mode="imagebuilder", device_id="netis-nx31", discovery_profile=None,
-                 *, wifi_psk=None):
+                 *, wifi_psk=None, package_format="both"):
         super().__init__()
         self.root = root
         self.version = version
@@ -125,12 +125,15 @@ class BuildThread(QThread):
         self.device_id = device_id
         self.discovery_profile = discovery_profile
         self.wifi_psk = wifi_psk
+        self.package_format = package_format
 
     def run(self):
         result_directory = ""
         try:
             engine = BuildEngine(self.root, self.log_line.emit, self.progress.emit, wifi_psk=self.wifi_psk)
-            if self.build_mode in ("nx-source", "nx-discovery-source"):
+            if self.build_mode == "nx-connect":
+                ok, message = engine.build_filogic_packages(self.package_format, self.discovery_profile)
+            elif self.build_mode in ("nx-source", "nx-discovery-source"):
                 ok, message = engine.build_nx_controller(self.device_id, discovery_profile=self.discovery_profile)
             elif self.device_id == "bpi-r4-pro-8x":
                 ok, message = engine.build_from_source_bpi_r4_pro_8x()
@@ -249,6 +252,7 @@ class MainWindow(QMainWindow):
             self.build_method.clear()
             if is_netis:
                 self.build_method.addItem("NX Controller · с обнаружением Netis", "nx-discovery-source")
+                self.build_method.addItem("NX Connect · пакеты для OpenWrt Filogic", "nx-connect")
             if not fixed_version:
                 self.build_method.addItem("ImageBuilder", "imagebuilder")
             self.build_method.addItem("Из исходников", "source")
@@ -275,10 +279,11 @@ class MainWindow(QMainWindow):
         self._build_method_changed()
         self._update_backup_field()
         self._refresh_package_list()
-        self._set_latest_output(self._latest_result_directory())
 
     def _latest_result_directory(self):
         engine = BuildEngine(self.root, self._append_log, lambda _: None)
+        if self.build_method.currentData() == "nx-connect":
+            return engine.latest_filogic_directory(self.package_format.currentData(), Path(self.connect_profile.text()))
         if self.device["engine"] == "netis-nx31":
             return engine.latest_result_directory()
         return engine.latest_result_directory(device_id=self.device["engine"])
@@ -411,6 +416,26 @@ class MainWindow(QMainWindow):
 
         self.build_method = QComboBox()
         form.addRow("Режим", self.build_method)
+
+        self.package_format = QComboBox()
+        self.package_format.addItem("IPK и APK", "both")
+        self.package_format.addItem("IPK · OpenWrt 24.10.x", "ipk")
+        self.package_format.addItem("APK · OpenWrt 25.12.x", "apk")
+        form.addRow("Формат", self.package_format)
+        self.package_format.currentIndexChanged.connect(self._build_method_changed)
+
+        self.connect_profile = QLineEdit()
+        self.connect_profile.setReadOnly(True)
+        self.connect_profile.setPlaceholderText("Выберите открытый профиль обнаружения BPI")
+        default_profile = self.root / "catalog" / "bpi-public-discovery.json"
+        if default_profile.is_file():
+            self.connect_profile.setText(str(default_profile))
+        self.profile_browse = QPushButton("Выбрать…")
+        self.profile_browse.clicked.connect(self._choose_connect_profile)
+        self.profile_row = QHBoxLayout()
+        self.profile_row.addWidget(self.connect_profile, 1)
+        self.profile_row.addWidget(self.profile_browse)
+        form.addRow("Профиль BPI", self.profile_row)
 
         version_row = QHBoxLayout()
         version_row.setSpacing(6)
@@ -696,7 +721,7 @@ class MainWindow(QMainWindow):
         self.job = job
         for control in (
             self.device_combo, self.build_button, self.build_method, self.version_combo, self.refresh_versions_btn,
-            self.backup_browse, self.setup_btn, self.diagnose_btn,
+            self.backup_browse, self.setup_btn, self.diagnose_btn, self.profile_browse, self.package_format,
         ):
             control.setEnabled(job is None)
         self._update_backup_field()
@@ -810,6 +835,13 @@ class MainWindow(QMainWindow):
         except OSError as exc:
             QMessageBox.warning(self, "Ошибка", f"Не удалось убрать архив: {exc}")
 
+    def _choose_connect_profile(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Открытый профиль обнаружения BPI",
+                                              self.connect_profile.text(), "Профиль BPI (*.json)")
+        if path:
+            self.connect_profile.setText(path)
+            self._set_latest_output(self._latest_result_directory())
+
     def _start_build(self):
         if self.job is not None:
             return
@@ -817,13 +849,18 @@ class MainWindow(QMainWindow):
         discovery_profile = None
         device_id = self.device["engine"]
         wifi_psk = None
-        if device_id == "netis-nx31":
+        if device_id == "netis-nx31" and mode != "nx-connect":
             try:
                 wifi_psk = read_wifi_psk(self.root)
             except ValueError as exc:
                 QMessageBox.warning(self, "Wi-Fi Netis", str(exc))
                 return
-        if mode == "nx-discovery-source" or (mode == "nx-source" and device_id == "bpi-r4-pro-8x"):
+        if mode == "nx-connect":
+            discovery_profile = Path(self.connect_profile.text())
+            if not discovery_profile.is_file():
+                QMessageBox.warning(self, "Профиль BPI", "Выберите локальный открытый профиль обнаружения BPI.")
+                return
+        elif mode == "nx-discovery-source" or (mode == "nx-source" and device_id == "bpi-r4-pro-8x"):
             discovery_profile = self.root / "catalog" / "bpi-public-discovery.json"
             if not discovery_profile.is_file():
                 QMessageBox.warning(self, "Профиль BPI", "Встроенный профиль отсутствует. Распакуйте сборщик целиком.")
@@ -843,6 +880,7 @@ class MainWindow(QMainWindow):
             device_id,
             discovery_profile,
             wifi_psk=wifi_psk,
+            package_format=self.package_format.currentData(),
         )
         self.build_thread.log_line.connect(self._build_log_line)
         self.build_thread.progress.connect(self.progress.setValue)
@@ -855,15 +893,25 @@ class MainWindow(QMainWindow):
         mode = self.build_method.currentData()
         install_hint = self.device.get("install_hint", "")
         nx_source = mode in ("nx-source", "nx-discovery-source")
-        auto_version = nx_source and not fixed_version
+        packages = mode == "nx-connect"
+        self.build_form.setRowVisible(self.package_format, packages)
+        self.build_form.setRowVisible(self.profile_row, packages)
+        auto_version = packages or (nx_source and not fixed_version)
         self.version_combo.setVisible(not fixed_version and not auto_version)
         self.refresh_versions_btn.setVisible(not fixed_version and not auto_version)
-        self.fixed_version.setText(fixed_version or ("Последняя совместимая 25.12.x" if auto_version else ""))
+        self.fixed_version.setText("Последний совместимый выпуск для каждого формата" if packages
+                                   else fixed_version or ("Последняя совместимая 25.12.x" if auto_version else ""))
         self.fixed_version.setVisible(bool(fixed_version or auto_version))
-        has_backup = self.device.get("supports_backup", True) and not nx_source
+        has_backup = self.device.get("supports_backup", True) and not (nx_source or packages)
         self.build_form.setRowVisible(self.backup_row, has_backup)
         self.backup_hint.setVisible(has_backup)
-        if mode == "nx-discovery-source":
+        if packages:
+            self.build_method_hint.setText(
+                "Сборщик проверит выпуски OpenWrt и добавит в архив зависимости для ядра выбранной версии."
+            )
+            install_hint = "Установите комплект на роутер с соответствующей версией OpenWrt, затем подтвердите заявку на BPI."
+            self.build_button.setText("Собрать пакеты NX Connect")
+        elif mode == "nx-discovery-source":
             self.build_method_hint.setText(
                 "Профиль BPI встроен. Один образ подходит для всех Netis NX31, подключаемых к этому BPI."
             )
@@ -897,6 +945,7 @@ class MainWindow(QMainWindow):
             self.build_button.setText("Собрать прошивку")
         self.install_hint.setText(install_hint)
         self.install_hint.setVisible(bool(install_hint))
+        self._set_latest_output(self._latest_result_directory())
 
     def _build_log_line(self, line):
         self._append_log(line)
@@ -938,7 +987,8 @@ class MainWindow(QMainWindow):
             self.status.showMessage("Папка с готовой прошивкой не найдена.")
 
     def _open_all_output(self):
-        self._open_result_directory(self.kit / "output", create=True)
+        output = self.root / "output" / "nx-connect" if self.build_method.currentData() == "nx-connect" else self.kit / "output"
+        self._open_result_directory(output, create=True)
 
     def _open_result_directory(self, path, *, create=False):
         try:

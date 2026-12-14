@@ -1,0 +1,12 @@
+#!/bin/sh /etc/rc.common
+START=98
+USE_PROCD=1
+
+start_service() {
+    /usr/sbin/nx-agent standalone-claim || return 1
+    [ ! -e /etc/nx-agent/standalone.paused ] || return 0
+    procd_open_instance
+    procd_set_param command /usr/sbin/nx-bpi-connect worker
+    procd_set_param respawn
+    procd_close_instance
+}

@@ -16,7 +16,7 @@ import unittest
 
 FILES = Path(__file__).resolve().parents[1] / "files"
 BUSYBOX = shutil.which("busybox")
-MAC = "02:00:00:00:01:31"
+MAC = "02:00:00:00:00:01"
 KEY = "A" * 42 + "E="
 PUBLIC_KEY = "B" * 42 + "E="
 TOKEN = "B" * 42 + "A"
@@ -38,6 +38,7 @@ class FirstBootEnrollmentTest(unittest.TestCase):
         self.profile = self.root / "profile" / "profile.json"
         self.profile.parent.mkdir(0o700)
         self.discovery = self.root / "discovery" / "profile.json"
+        self.addon_profile = self.root / "addon" / "profile.json"
         self.profile.write_text(json.dumps({
             "version": 1,
             "wan_mac": MAC,
@@ -52,6 +53,23 @@ class FirstBootEnrollmentTest(unittest.TestCase):
         self.profile.chmod(0o600)
         (self.root / "board").write_text("netis,nx31\n")
         (self.root / "mac").write_text(MAC + "\n")
+        for device in ("eth1", "wan.35"):
+            directory = self.root / "net" / device
+            directory.mkdir(parents=True)
+            (directory / "address").symlink_to(self.root / "mac")
+        (self.root / "target").write_text("mediatek/filogic")
+        self.stub("ubus", '''
+            if args == ["call", "system", "board"]:
+                print(json.dumps({"release": {"target": (root / "target").read_text()}}))
+            elif args == ["call", "network.interface.wan", "status"] and not (root / "no-wan").exists():
+                print('{"device":"wan.35","l3_device":"pppoe-wan"}')
+            else:
+                sys.exit(1)
+        ''')
+        self.stub("ip", '''
+            assert args == ["link", "show", "dev", "nxsvc"]
+            sys.exit(0 if (root / "nxsvc-present").exists() else 1)
+        ''')
         self.config = self.root / "nx_agent"
         self.config.write_text(json.dumps({"enabled": "0", "controller_url": "", "wan_device": ""}))
         (self.root / "nx_wireguard").write_text(json.dumps({
@@ -103,12 +121,15 @@ class FirstBootEnrollmentTest(unittest.TestCase):
                 sys.exit(1)
         ''')
         self.stub("jsonfilter", '''
-            data = pathlib.Path(args[1]).read_text() if args[0] == "-i" else args[1]
-            name = args[3][2:]
+            data = (pathlib.Path(args[1]).read_text() if args[0] == "-i" else
+                    sys.stdin.read() if args[0] == "-e" else args[1])
+            name = args[-1][2:]
             if args[0] == "-i":
                 with (root / "fields").open("a") as out:
                     print(name, file=out)
-            value = json.loads(data).get(name)
+            value = json.loads(data)
+            for key in name.split("."):
+                value = value.get(key)
             if value is not None:
                 print(value)
         ''')
@@ -149,7 +170,7 @@ class FirstBootEnrollmentTest(unittest.TestCase):
             print('{{"status":"registered","address":"10.250.0.3"}}')
         ''')
         self.stub("wg-service", '''
-            assert args in [["enable"], ["reload"], ["status"]]
+            assert args in [["enable"], ["reload"], ["status"], ["stop"], ["start"]]
             with (root / "activation").open("a") as out:
                 print(args[0], file=out)
             if args == ["reload"]:
@@ -176,6 +197,8 @@ class FirstBootEnrollmentTest(unittest.TestCase):
             "registration_client": self.bin / "registration-client",
             "enrollment_profile": self.profile,
             "discovery_profile": self.discovery,
+            "standalone_profile": self.addon_profile,
+            "standalone_control": FILES.parent.parent / "nx-bpi-connect/files/nx-bpi-connect-control",
             "enrollment_helper": FILES / "usr/libexec/nx-agent-enroll",
             "enrollment_board": self.root / "board",
             "enrollment_wan_mac": self.root / "mac",
@@ -185,7 +208,7 @@ class FirstBootEnrollmentTest(unittest.TestCase):
             "enrollment_service": self.bin / "wg-service",
         }
         source = source.replace("PATH=/usr/sbin:", f"PATH={shlex.quote(str(self.bin))}:/usr/sbin:")
-        source = source.replace('"/sys/class/net/$device/address"', shlex.quote(str(self.root / "mac")))
+        source = source.replace('"/sys/class/net/$device/address"', f'"{self.root}/net/$device/address"')
         source = source.replace("/usr/libexec/nx-wireguard-openwrt", shlex.quote(str(self.bin / "wg-jobs")))
         for line in source.splitlines():
             name = line.partition("=")[0]
@@ -352,6 +375,66 @@ class FirstBootEnrollmentTest(unittest.TestCase):
         self.run_agent("tick")
         self.assertEqual((self.root / "requests").read_text().splitlines(), ["discover", "discovery-status"])
         self.assertEqual((self.root / "luci-requests").read_text().splitlines(), ["luci-tls"])
+
+    def install_addon(self):
+        self.install_discovery_fixture()
+        self.addon_profile.parent.mkdir(0o755)
+        self.discovery.rename(self.addon_profile)
+        (self.root / "board").write_text("example,filogic-board\n")
+
+    def test_addon_no_wan_then_discovery_local_disconnect_and_resume(self):
+        self.install_addon()
+        (self.root / "no-wan").touch()
+        self.run_agent("standalone-claim")
+        self.run_agent("tick")
+        self.assertFalse((self.root / "requests").exists())
+        self.run_agent("standalone-pause")  # Offline opt-out survives later ticks.
+        self.assertEqual(json.loads(self.run_agent("status"))["registration"], "disabled")
+        (self.root / "no-wan").unlink()
+        self.run_agent("tick")
+        self.assertFalse((self.root / "requests").exists())
+        self.run_agent("standalone-resume")
+        self.run_agent("tick")
+        self.assertEqual(json.loads(self.run_agent("status"))["registration"], "pending")
+        self.assertFalse(self.plan.exists())
+        self.run_agent("standalone-claim")  # Package upgrade while approval is pending.
+        (self.root / "approved").touch()
+        (self.run_dir / "retry.state").unlink()
+        self.run_agent("tick")
+        self.assert_enrolled()
+        self.assertFalse((self.root / "luci-requests").exists())
+        identity = (self.state / "wireguard.key").read_bytes()
+        plan = self.plan.read_bytes()
+        self.run_agent("standalone-pause")
+        self.assertEqual(json.loads((self.root / "nx_wireguard").read_text())["enabled"], "0")
+        self.assertEqual((self.root / "activation").read_text().splitlines()[-1], "stop")
+        self.run_agent("standalone-claim")
+        self.run_agent("tick")
+        self.assertFalse((self.root / "job-polls").exists())
+        self.run_agent("standalone-resume")
+        self.run_agent("tick")
+        self.assertEqual(json.loads((self.root / "nx_wireguard").read_text())["enabled"], "1")
+        self.assertEqual((self.root / "job-polls").read_text().splitlines(), ["jobs"])
+        self.assertEqual((self.state / "wireguard.key").read_bytes(), identity)
+        self.assertEqual(self.plan.read_bytes(), plan)
+        self.assertFalse((self.root / "luci-requests").exists())
+
+    def test_addon_refuses_foreign_target_plan_and_live_interface(self):
+        self.install_addon()
+        for blocker in ("target", "plan", "interface"):
+            with self.subTest(blocker=blocker):
+                (self.root / "target").write_text("mediatek/mt7622" if blocker == "target" else "mediatek/filogic")
+                if blocker == "plan":
+                    self.plan.parent.mkdir(0o700)
+                    self.plan.write_text("owner's existing plan\n")
+                if blocker == "interface":
+                    self.plan.unlink()
+                    (self.root / "nxsvc-present").touch()
+                run = subprocess.run([BUSYBOX, "ash", self.agent, "standalone-claim"], text=True,
+                                     env=os.environ | {"FIXTURE": str(self.root)}, capture_output=True)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertFalse((self.state / "standalone.sha256").exists())
+                self.assertFalse((self.root / "requests").exists())
 
     def test_discovery_retries_luci_after_tunnel_without_interrupting_jobs(self):
         self.install_discovery_fixture()
