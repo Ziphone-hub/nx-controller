@@ -27,6 +27,8 @@ keys=${NX_PACKAGE_SIGNING_DIR:-"$HOME/.local/share/nx-controller/package-signing
 formats=("$format")
 [[ "$format" != both ]] || formats=(ipk apk)
 web="$export_dir/LuCI"
+repository="$export_dir/Repository"
+feed_releases=()
 mkdir "$web"
 install -m 644 "$project/docs/filogic-luci-ru.md" "$web/README-RU.md"
 for fmt in "${formats[@]}"; do
@@ -55,6 +57,8 @@ for fmt in "${formats[@]}"; do
         baseline=(--baseline)
     done
     python3 "$project/tools/bundle-filogic-packages.py" "$export_dir" --report "$report" --inputs "$attempt/inputs"
+    python3 "$project/tools/filogic-feed.py" "$report" "$attempt/inputs" "$repository" "$keys"
+    feed_releases+=(--release "$version" "$(cat "$attempt/inputs/packages/kernel.version")" "$(cat "$attempt/inputs/profile.sha256")")
     archive="$export_dir/NX-BPI-Connect-$version-${fmt^^}.tar.gz"
     if [[ "$fmt" == ipk ]]; then
         python3 "$project/tools/filogic-luci.py" ipk "$archive" "$web"
@@ -64,6 +68,9 @@ for fmt in "${formats[@]}"; do
     fi
     (cd "$web" && sha256sum "NX-Connect-LuCI-$version.$fmt" > "NX-Connect-LuCI-$version.$fmt.sha256")
 done
+python3 "$project/tools/make-nx-connect-installer.py" "$repository" "$export_dir/install-my-nx-connect.sh" "${feed_releases[@]}"
+install -m 755 "$project/tools/install-nx-connect-feed.sh" "$export_dir/install-nx-connect-feed.sh"
+install -m 644 "$project/docs/filogic-repository-ru.md" "$export_dir/Repository-README.md"
 install -m 755 "$project/tools/install-nx-connect.sh" "$export_dir/install-nx-connect.sh"
 if [[ -d "$out" ]]; then rmdir -- "$out"; fi
 mv -T -- "$export_dir" "$out"

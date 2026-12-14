@@ -23,6 +23,7 @@ def bundle(directory, fmt, version, report=None, inputs=None):
         "install.sh": (ROOT / "tools/install-bpi-connect.sh").read_bytes(),
         "README-RU.md": (ROOT / "docs/filogic-packages-ru.md").read_bytes(),
         "filogic-luci-ru.md": (ROOT / "docs/filogic-luci-ru.md").read_bytes(),
+        "filogic-repository-ru.md": (ROOT / "docs/filogic-repository-ru.md").read_bytes(),
         f"{fmt}.release": f"{version}\n".encode(),
     }
     inputs = inputs or directory / fmt

@@ -909,7 +909,7 @@ class MainWindow(QMainWindow):
             self.build_method_hint.setText(
                 "Сборщик проверит выпуски OpenWrt и добавит в архив зависимости для ядра выбранной версии."
             )
-            install_hint = "Для установки через браузер откройте папку LuCI в результате сборки. Инструкция и пакет для вашего выпуска OpenWrt находятся рядом."
+            install_hint = "Для установки из командной строки скопируйте install-my-nx-connect.sh на роутер. Для установки через браузер откройте папку LuCI."
             self.build_button.setText("Собрать пакеты NX Connect")
         elif mode == "nx-discovery-source":
             self.build_method_hint.setText(

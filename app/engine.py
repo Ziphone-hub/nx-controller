@@ -31,6 +31,12 @@ def _file_sha256(path):
     return digest.hexdigest()
 
 
+def _verified_checksum_file(path):
+    fields = path.with_name(path.name + ".sha256").read_text(encoding="ascii").strip().split()
+    return (len(fields) == 2 and fields[1] == path.name and path.stat().st_size > 0
+            and fields[0] == _file_sha256(path))
+
+
 class BuildEngine(WSLSetupMixin):
     def __init__(self, app_root: Path, log_callback, progress_callback, *, wifi_psk=None):
         if wifi_psk is not None and not re.fullmatch(r"[0-9a-f]{64}", wifi_psk):
@@ -678,6 +684,11 @@ class BuildEngine(WSLSetupMixin):
         web = directory / "LuCI"
         if not (web / "README-RU.md").is_file() or not (directory / "install-nx-connect.sh").is_file():
             return False
+        try:
+            if not _verified_checksum_file(directory / "install-my-nx-connect.sh"):
+                return False
+        except (OSError, UnicodeError):
+            return False
         for fmt in formats:
             archives = list(directory.glob(f"NX-BPI-Connect-*-{fmt.upper()}.tar.gz"))
             if len(archives) != 1:
@@ -688,11 +699,12 @@ class BuildEngine(WSLSetupMixin):
                 return False
             try:
                 for artifact in (archive, web / f"NX-Connect-LuCI-{release[1]}.{fmt}"):
-                    sums = artifact.with_name(artifact.name + ".sha256")
-                    fields = sums.read_text(encoding="ascii").strip().split()
-                    if (len(fields) != 2 or fields[1] != artifact.name or not artifact.stat().st_size
-                            or fields[0] != _file_sha256(artifact)):
+                    if not _verified_checksum_file(artifact):
                         return False
+                feed = directory / "Repository/releases" / release[1] / "aarch64_cortex-a53"
+                required = ("Packages.gz", "Packages.sig", "nx-packages.pub") if fmt == "ipk" else ("packages.adb", "nx-local-apk.pem")
+                if any(not (feed / name).is_file() for name in required) or len(list(feed.glob(f"*.{fmt}"))) != 3:
+                    return False
                 if fmt == "apk":
                     keys = list(web.glob("*.pem"))
                     if len(keys) != 1 or not keys[0].read_bytes().startswith(b"-----BEGIN PUBLIC KEY-----\n"):

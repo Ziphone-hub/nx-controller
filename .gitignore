@@ -1,4 +1,7 @@
 /output/
+install-my-nx-connect.sh
+install-my-nx-connect.sh.sha256
+**/Repository/releases/
 /backups/
 /logs/
 /keys/

@@ -39,9 +39,20 @@ class FilogicBuilderTests(unittest.TestCase):
                 web.mkdir()
                 (web / "README-RU.md").touch()
                 (Path(output) / "install-nx-connect.sh").touch()
+                personal = Path(output) / "install-my-nx-connect.sh"
+                personal.write_bytes(b"fixture launcher")
+                (Path(output) / (personal.name + ".sha256")).write_text(
+                    f"{hashlib.sha256(personal.read_bytes()).hexdigest()}  {personal.name}\n"
+                )
                 key = b"-----BEGIN PUBLIC KEY-----\nfixture\n-----END PUBLIC KEY-----\n"
                 (web / ("nx-connect-" + hashlib.sha256(key).hexdigest()[:16] + ".pem")).write_bytes(key)
                 for version, fmt in (("24.10.8", "IPK"), ("25.12.6", "APK")):
+                    feed = Path(output) / "Repository/releases" / version / "aarch64_cortex-a53"
+                    feed.mkdir(parents=True)
+                    for entry in (("Packages.gz", "Packages.sig", "nx-packages.pub") if fmt == "IPK" else ("packages.adb", "nx-local-apk.pem")):
+                        (feed / entry).touch()
+                    for component in ("nx-agent", "nx-wireguard-openwrt", "nx-bpi-connect"):
+                        (feed / (component + "." + fmt.lower())).touch()
                     name = f"NX-BPI-Connect-{version}-{fmt}.tar.gz"
                     digest = hashlib.sha256(name.encode()).hexdigest()
                     (Path(output) / name).write_bytes(name.encode())
