@@ -1,12 +1,12 @@
 #!/bin/sh
-# Install the signed NX client bundle for this router's OpenWrt series.
+# Install the owner's locally built client bundle for this exact OpenWrt release.
 set -eu
 umask 077
 
 usage() {
     echo 'NX Connect for OpenWrt'
-    echo 'Usage: sh install-nx-connect.sh [--check] [bundle-directory | https://host/directory]'
-    echo 'By default, look for the matching release archive next to this script.'
+    echo 'Usage: sh install-nx-connect.sh [--check] [directory | https://host/directory] [SHA256]'
+    echo 'Local builds include a .sha256 file. For HTTPS, pass the SHA256 from the builder.'
 }
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 
@@ -15,7 +15,7 @@ case ${1:-} in
     --help|-h) usage; exit 0 ;;
     --check) check_only=1; shift ;;
 esac
-[ "$#" -le 1 ] || { usage >&2; exit 2; }
+[ "$#" -le 2 ] || { usage >&2; exit 2; }
 [ "$(id -u)" = 0 ] || fail 'Run as root on the OpenWrt client router.'
 [ -r /etc/openwrt_release ] || fail 'OpenWrt release information is missing.'
 . /etc/openwrt_release
@@ -27,24 +27,29 @@ esac
 release=${DISTRIB_RELEASE:-unknown}
 case ${release##*.} in ''|*[!0-9]*) fail "Unsupported OpenWrt release: $release" ;; esac
 case ${release%.*} in
-    24.10)
-        manager=opkg
-        archive=NX-BPI-Connect-24.10.8-IPK.tar.gz
-        digest=677b57e1324132bac5732b0acb613ed5ec03dcc252e2113be99516cbcc685a8f
-        ;;
-    25.12)
-        manager=apk
-        archive=NX-BPI-Connect-25.12.6-APK.tar.gz
-        digest=272354fb444100f33ff4321a40f8e37f1ea492fba4d1118976535dd3ad60e8f3
-        ;;
+    24.10) manager=opkg; format=IPK ;;
+    25.12) manager=apk; format=APK ;;
     *) fail "Unsupported OpenWrt release: $release" ;;
 esac
 command -v "$manager" >/dev/null 2>&1 || fail "OpenWrt $release requires $manager."
-if [ "$#" -eq 1 ]; then
-    source_dir=$1
-else
-    source_dir=$(dirname "$0")
-fi
+archive="NX-BPI-Connect-$release-$format.tar.gz"
+source_dir=${1:-$(dirname "$0")}
+digest=${2:-}
+case $source_dir in
+    https://?*) [ -n "$digest" ] || fail 'Pass the SHA256 from your builder for an HTTPS installation.' ;;
+    *://*|-*) fail 'Use a local directory or an HTTPS directory URL.' ;;
+    *)
+        [ -f "$source_dir/$archive" ] || fail "Build $archive for this router and place it in $source_dir."
+        if [ -z "$digest" ]; then
+            sums="$source_dir/$archive.sha256"
+            [ -f "$sums" ] || sums="$source_dir/SHA256SUMS.txt"
+            [ -f "$sums" ] || fail 'Copy the checksum file from your builder or pass its SHA256.'
+            digest=$(awk -v name="$archive" '$2 == name || $2 == "*" name {print $1}' "$sums")
+        fi
+        ;;
+esac
+case $digest in ''|*[!0-9a-fA-F]*) fail 'Expected a single SHA256 from your builder.' ;; esac
+[ "${#digest}" -eq 64 ] || fail 'Expected a 64-digit SHA256 from your builder.'
 
 work=$(mktemp -d /tmp/nx-connect.XXXXXXXX)
 trap 'rm -rf "$work"' 0
@@ -52,11 +57,9 @@ trap 'exit 1' HUP INT TERM
 printf 'NX Connect | OpenWrt %s (%s) -> %s\n' "$release" "$manager" "$archive"
 case $source_dir in
     https://?*)
-        wget -O "$work/bundle.tar.gz" "${source_dir%/}/$archive" || fail "Could not download $archive."
+        wget -q -O "$work/bundle.tar.gz" "${source_dir%/}/$archive" || fail "Could not download $archive."
         ;;
-    *://*|-*|'') fail 'Use a local directory or an HTTPS directory URL.' ;;
     *)
-        [ -f "$source_dir/$archive" ] || fail "Place $archive in $source_dir or specify its directory."
         cp "$source_dir/$archive" "$work/bundle.tar.gz"
         ;;
 esac
