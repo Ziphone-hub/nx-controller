@@ -6,7 +6,7 @@ umask 077
 usage() {
     echo 'NX Connect for OpenWrt'
     echo 'Usage: sh install-nx-connect.sh [--check] [bundle-directory | https://host/directory]'
-    echo 'By default, look for the matching release archive next to this script.'
+    echo 'Use a matching archive next to this script, or download it from GitHub Releases.'
 }
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 
@@ -44,6 +44,9 @@ if [ "$#" -eq 1 ]; then
     source_dir=$1
 else
     source_dir=$(dirname "$0")
+    if [ ! -f "$source_dir/$archive" ]; then
+        source_dir=https://github.com/Ziphone-hub/nx-controller/releases/download/nx-connect-0.1.0-r1
+    fi
 fi
 
 work=$(mktemp -d /tmp/nx-connect.XXXXXXXX)
