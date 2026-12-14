@@ -12,7 +12,15 @@ NX Connect устанавливает клиент NX Controller и WireGuard н
 
 ## Установка по SSH
 
-Чтобы добавить собственный репозиторий и установить клиент, скопируйте `install-my-nx-connect.sh` из вашего Windows-сборщика в `/tmp` роутера и выполните `sh /tmp/install-my-nx-connect.sh`. В скрипт входят доверенный открытый ключ и три подписанных пакета NX. Системные зависимости загружаются из репозиториев OpenWrt. После установки подтвердите заявку на BPI. [Использование локального или HTTPS-репозитория](https://github.com/Ziphone-hub/nx-controller/blob/feature/nx-connect-package-builder/docs/filogic-repository-ru.md)
+Откройте PowerShell в папке результата Windows-сборщика. Выполните одну команду, подставив SSH-адрес клиентского роутера.
+
+```powershell
+.\nx-connect.cmd 192.168.1.1
+```
+
+Файл содержит персональный установщик. Команда подключается к роутеру от `root`, передаёт установщик по SSH, проверяет SHA-256, добавляет подписанный источник `nx_connect` и устанавливает клиент. Системные зависимости загружаются из репозиториев OpenWrt. Когда роутер появится в разделе **Заявки** на BPI, сверьте MAC и подтвердите подключение.
+
+Если SSH-консоль на роутере уже открыта, сборщик также может создать команду для загрузки персонального установщика с вашего HTTPS-сервера. [Инструкция для обоих вариантов](https://github.com/Ziphone-hub/nx-controller/blob/feature/nx-connect-package-builder/docs/filogic-repository-ru.md)
 
 Для отдельного HTTPS-сервера имеется [общий скрипт добавления репозитория](./install-nx-connect-feed.sh). Передайте ему базовый URL и доверенный открытый ключ своего сборщика. Например, `sh install-nx-connect-feed.sh https://packages.example.org/nx --key /tmp/my-feed.pub`. Для IPK требуется ключ usign, для APK — открытый PEM.
 
