@@ -12,6 +12,12 @@ NX Connect устанавливает клиент NX Controller и WireGuard н
 
 ## Установка по SSH
 
+Чтобы добавить собственный репозиторий и установить клиент, скопируйте `install-my-nx-connect.sh` из вашего Windows-сборщика в `/tmp` роутера и выполните `sh /tmp/install-my-nx-connect.sh`. В скрипт входят доверенный открытый ключ и три подписанных пакета NX. Системные зависимости загружаются из репозиториев OpenWrt. После установки подтвердите заявку на BPI. [Использование локального или HTTPS-репозитория](https://github.com/Ziphone-hub/nx-controller/blob/feature/nx-connect-package-builder/docs/filogic-repository-ru.md)
+
+Для отдельного HTTPS-сервера имеется [общий скрипт добавления репозитория](./install-nx-connect-feed.sh). Передайте ему базовый URL и доверенный открытый ключ своего сборщика. Например, `sh install-nx-connect-feed.sh https://packages.example.org/nx --key /tmp/my-feed.pub`. Для IPK требуется ключ usign, для APK — открытый PEM.
+
+### Автономный комплект
+
 Скопируйте на роутер подходящий архив, файл `.sha256` и [скрипт установки](./install-nx-connect.sh) из одного результата сборки в каталог `/tmp`. Запустите установку по SSH от `root`.
 
 ```sh
