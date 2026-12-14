@@ -92,6 +92,12 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
+begin_transaction() {
+    # The personal launcher keeps the new snapshot available for native repair
+    # once opkg/apk can have changed the live package database.
+    if [ "${NX_FEED_NOTIFY:-}" = fd3 ]; then printf '%s\n' started >&3; fi
+    keep=1
+}
 repo="$base/releases/$release/$DISTRIB_ARCH"
 mkdir "$tmp/keys" "$tmp/pkgs"
 if [ -n "$keyfile" ]; then
@@ -221,14 +227,14 @@ if [ ! -e "$config" ]; then create_file "$tmp/config" "$config"; config_created=
 if [ "$manager" = opkg ]; then
     opkg update
     opkg --noaction install "$tmp"/pkgs/*.ipk
-    keep=1
-    opkg install "$tmp"/pkgs/*.ipk 8>&-
+    begin_transaction
+    opkg install "$tmp"/pkgs/*.ipk 8>&- 3>&-
 else
     apk update
     set -- nx-agent@nx_connect nx-wireguard-openwrt@nx_connect nx-bpi-connect@nx_connect
     apk --repositories-file "$tmp/transaction-repos" --simulate add "$@"
-    keep=1
-    apk --repositories-file "$tmp/transaction-repos" add "$@" 8>&-
+    begin_transaction
+    apk --repositories-file "$tmp/transaction-repos" add "$@" 8>&- 3>&-
 fi
 [ -x /usr/sbin/nx-bpi-connect ] && [ -f "$installed" ] && [ "$(digest "$installed")" = "$actual_profile" ] ||
     fail 'NX Connect installation is incomplete. Check the package-manager output and retry.'
