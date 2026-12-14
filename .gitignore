@@ -3,6 +3,9 @@ install-my-nx-connect.sh
 install-my-nx-connect.sh.sha256
 nx-connect.cmd
 nx-connect.cmd.sha256
+router-command.txt
+installation/token.sha256
+installation/client.sh
 **/Repository/releases/
 /backups/
 /logs/

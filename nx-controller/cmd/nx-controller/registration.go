@@ -90,7 +90,7 @@ func runRegistration(ctx context.Context, args []string, in io.Reader, out io.Wr
 	case "serve-enrollment":
 		handler := registration.NewEnrollment(store)
 		if allowDiscovery {
-			handler = registration.NewEnrollmentWithDiscovery(store)
+			handler = withInstallerDownloads(registration.NewEnrollmentWithDiscovery(store), "/etc/nx-controller/installation")
 		}
 		return serveRegistration(ctx, handler, listen, cert, key, firewallDevice)
 	case "pending-registrations":
