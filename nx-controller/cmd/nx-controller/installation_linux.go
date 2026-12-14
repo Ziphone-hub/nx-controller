@@ -23,12 +23,21 @@ const installationPrefix = "/api/v1/installation/"
 // Hold the directory descriptor while opening files so a rotation cannot switch
 // the request into a different directory between checking the token and serving.
 func openInstallationDirectory(directory string) (*os.File, error) {
-	fd, err := unix.Openat2(unix.AT_FDCWD, directory, &unix.OpenHow{
-		Flags:   unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC,
-		Resolve: unix.RESOLVE_NO_SYMLINKS,
-	})
+	if !path.IsAbs(directory) || directory == "/" || path.Clean(directory) != directory {
+		return nil, os.ErrInvalid
+	}
+	const flags = unix.O_DIRECTORY | unix.O_RDONLY | unix.O_NOFOLLOW | unix.O_CLOEXEC
+	fd, err := unix.Open("/", flags, 0)
 	if err != nil {
 		return nil, err
+	}
+	for component := range strings.SplitSeq(directory[1:], "/") {
+		child, err := unix.Openat(fd, component, flags, 0)
+		unix.Close(fd)
+		if err != nil {
+			return nil, err
+		}
+		fd = child
 	}
 	var st unix.Stat_t
 	if unix.Fstat(fd, &st) != nil || st.Uid != uint32(os.Geteuid()) || st.Mode&0077 != 0 {

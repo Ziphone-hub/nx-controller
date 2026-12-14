@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=nx-controller
 PKG_VERSION:=0.3.0
-PKG_RELEASE:=18
+PKG_RELEASE:=20
 PKG_BUILD_DEPENDS:=golang/host
 PKG_FILE_DEPENDS:=$(CURDIR)/files $(CURDIR)/src
 

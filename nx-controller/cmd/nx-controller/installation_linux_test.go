@@ -109,6 +109,24 @@ type heldInstallerResponse struct {
 	release chan struct{}
 }
 
+func TestInstallerRejectsDirectoryAlias(t *testing.T) {
+	base := t.TempDir()
+	target := filepath.Join(base, "data", "installation")
+	if err := os.MkdirAll(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(base, "alias")
+	if err := os.Symlink(filepath.Dir(target), alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{filepath.Join(alias, "installation"), base + "/data/../data/installation", "relative", target + "/", "/"} {
+		if file, err := openInstallationDirectory(invalid); err == nil {
+			file.Close()
+			t.Errorf("opened invalid directory %q", invalid)
+		}
+	}
+}
+
 func (w *heldInstallerResponse) Write(p []byte) (int, error) {
 	close(w.started)
 	<-w.release
