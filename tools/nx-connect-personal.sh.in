@@ -36,18 +36,8 @@ success=0
 cleanup() {
     result=$?
     trap - 0 HUP INT TERM
-    # A native package transaction may already have installed some components.
-    # Keep a first-time repository in that case so standard package repair works.
-    if [ "$switched" = 1 ] && [ -z "$old" ] && [ -f "$work/started" ]; then
-        case "$DISTRIB_RELEASE" in
-            24.10.*) conf=/etc/opkg/nx-connect.conf ;;
-            25.12.*) conf=/etc/apk/repositories.d/nx-connect.list ;;
-        esac
-        if [ -f "$conf" ] && grep -Fxq "# key-sha256 $key" "$conf" &&
-            grep -Fq "$store/releases/$DISTRIB_RELEASE/$DISTRIB_ARCH" "$conf"; then
-            success=1
-        fi
-    fi
+    # A partial native transaction must retain the same source it started with.
+    if [ -s "$work/transaction" ]; then success=1; fi
     if [ "$switched" = 1 ] && [ "$success" = 0 ]; then
         if [ -n "$old" ]; then
             ln -s "$old" "$stage/restore" && mv -fT "$stage/restore" "$active" || exit 1
@@ -66,7 +56,7 @@ cat >"$work/install.sh" <<'NX_GENERIC_FEED_EOF'
 @FEED_INSTALLER@
 NX_GENERIC_FEED_EOF
 install_feed() {
-    sh "$work/install.sh" "$1" --key-sha256 "$key" --profile-sha256 "$profile" --kernel-version "$kernel"
+    NX_FEED_NOTIFY=fd3 sh "$work/install.sh" "$1" --key-sha256 "$key" --profile-sha256 "$profile" --kernel-version "$kernel" 3>"$work/transaction"
 }
 if [ "$#" = 1 ]; then
     install_feed "$1"
@@ -122,7 +112,6 @@ if [ "$old" != ".nx-$manifest" ]; then
     switched=1
     mv -fT "$stage/active" "$active"
 fi
-touch "$work/started"
 install_feed "file://$store" 8>&-
 success=1
 if [ "$switched" = 1 ] && [ -n "$old" ] && [ ! -L "$parent/$old" ] && [ -f "$parent/$old/files.sha256" ]; then
