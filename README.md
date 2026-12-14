@@ -6,7 +6,11 @@ NX Connect устанавливает клиент NX Controller и WireGuard н
 
 В Windows-сборщике выберите Netis NX31, откройте «Сборка» и выберите «NX Connect · пакеты для OpenWrt Filogic». Укажите локальный открытый профиль BPI. Выберите IPK для OpenWrt 24.10, APK для 25.12 или оба формата. Сборщик сохраняет архивы, их SHA-256 и скрипт установки в каталоге результата. [Исходники сборщика и руководство](https://github.com/Ziphone-hub/nx-controller/blob/feature/nx-connect-package-builder/docs/filogic-packages-ru.md)
 
-## Установка
+## Установка через LuCI
+
+Откройте папку `LuCI` в результате сборки и выберите пакет для своего выпуска OpenWrt. На 25.12 при первой установке импортируйте открытый ключ сборщика. Загрузите пакет через **Система → Программное обеспечение**, затем запустите установку на странице NX Connect в разделе **Службы**. [Инструкция для IPK и APK](https://github.com/Ziphone-hub/nx-controller/blob/feature/nx-connect-package-builder/docs/filogic-luci-ru.md)
+
+## Установка по SSH
 
 Скопируйте на роутер подходящий архив, файл `.sha256` и [скрипт установки](./install-nx-connect.sh) из одного результата сборки в каталог `/tmp`. Запустите установку по SSH от `root`.
 
