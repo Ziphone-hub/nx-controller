@@ -675,19 +675,30 @@ class BuildEngine(WSLSetupMixin):
     def _verified_filogic_packages(directory, package_format):
         series = {"ipk": "24.10", "apk": "25.12"}
         formats = series if package_format == "both" else (package_format,)
+        web = directory / "LuCI"
+        if not (web / "README-RU.md").is_file() or not (directory / "install-nx-connect.sh").is_file():
+            return False
         for fmt in formats:
             archives = list(directory.glob(f"NX-BPI-Connect-*-{fmt.upper()}.tar.gz"))
             if len(archives) != 1:
                 return False
             archive = archives[0]
-            if not re.fullmatch(rf"NX-BPI-Connect-{re.escape(series[fmt])}\.\d+-{fmt.upper()}\.tar\.gz", archive.name):
+            release = re.fullmatch(rf"NX-BPI-Connect-({re.escape(series[fmt])}\.\d+)-{fmt.upper()}\.tar\.gz", archive.name)
+            if not release:
                 return False
-            sums = archive.with_name(archive.name + ".sha256")
             try:
-                fields = sums.read_text(encoding="ascii").strip().split()
-                if (len(fields) != 2 or fields[1] != archive.name or not archive.stat().st_size
-                        or fields[0] != _file_sha256(archive)):
-                    return False
+                for artifact in (archive, web / f"NX-Connect-LuCI-{release[1]}.{fmt}"):
+                    sums = artifact.with_name(artifact.name + ".sha256")
+                    fields = sums.read_text(encoding="ascii").strip().split()
+                    if (len(fields) != 2 or fields[1] != artifact.name or not artifact.stat().st_size
+                            or fields[0] != _file_sha256(artifact)):
+                        return False
+                if fmt == "apk":
+                    keys = list(web.glob("*.pem"))
+                    if len(keys) != 1 or not keys[0].read_bytes().startswith(b"-----BEGIN PUBLIC KEY-----\n"):
+                        return False
+                    if keys[0].name != "nx-connect-" + _file_sha256(keys[0])[:16] + ".pem":
+                        return False
             except (OSError, UnicodeError):
                 return False
         return True
@@ -760,7 +771,7 @@ class BuildEngine(WSLSetupMixin):
                     return False, f"Сборка NX Connect завершилась с кодом {code}. {detail}\nЖурнал — {journal}"
                 self.progress(95)
                 if not self._verified_filogic_packages(pending, package_format):
-                    return False, "Не удалось подтвердить архивы NX Connect и их SHA-256."
+                    return False, "Проверка комплекта NX Connect для LuCI и SSH завершилась ошибкой. Проверьте файлы и контрольные суммы."
                 (pending / "build.log").write_text("\n".join(lines) + "\n", encoding="utf-8")
                 pending.rename(output)
             self.result_directory = output

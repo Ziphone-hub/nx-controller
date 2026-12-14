@@ -37,6 +37,19 @@ case "${release%.*}" in
 esac
 [ -f "./$format.release" ] || fail "Extract the $format bundle for this router."
 sha256sum -c SHA256SUMS || fail 'The release files do not match SHA256SUMS.'
+if [ -f profile.sha256 ]; then
+    expected_profile=$(cat profile.sha256)
+    case "$expected_profile" in *[!0-9a-f]*|'') fail 'Invalid NX profile checksum.' ;; esac
+    [ "${#expected_profile}" -eq 64 ] || fail 'Invalid NX profile checksum.'
+    installed_profile=/usr/share/nx-bpi-connect/profile.json
+    if [ -e "$installed_profile" ]; then
+        previous=$(sha256sum "$installed_profile")
+        [ "${previous%% *}" = "$expected_profile" ] || fail 'На роутере уже установлен другой профиль BPI. Проверьте контроллер выбранного комплекта.'
+    fi
+    if [ -e /etc/nx-agent/standalone.sha256 ]; then
+        [ "$(cat /etc/nx-agent/standalone.sha256)" = "$expected_profile" ] || fail 'Устройство уже привязано к другому профилю BPI.'
+    fi
+fi
 
 tmp=$(mktemp -d /tmp/nx-connect-install.XXXXXXXX) || exit 1
 trap 'rm -rf -- "$tmp"' EXIT

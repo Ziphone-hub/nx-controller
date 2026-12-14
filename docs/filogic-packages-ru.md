@@ -23,7 +23,11 @@
 bash tools/build-filogic-release.sh both /path/to/bpi-discovery.json /path/to/output
 ```
 
-## Установка на роутер
+## Установка через LuCI
+
+В папке `LuCI` результата сборки находится пакет для веб-интерфейса роутера. Для OpenWrt 24.10 выберите IPK, для 25.12 сначала импортируйте открытый ключ сборщика и выберите APK. Пошаговая инструкция лежит рядом с пакетом в `LuCI/README-RU.md`. [Установка через браузер](filogic-luci-ru.md)
+
+## Установка по SSH
 
 1. Выполните на роутере `cat /etc/openwrt_release`. Требуются `DISTRIB_TARGET='mediatek/filogic'`, `DISTRIB_ARCH='aarch64_cortex-a53'` и совместимый с комплектом выпуск.
 

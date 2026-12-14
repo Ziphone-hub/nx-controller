@@ -1,0 +1,92 @@
+#!/bin/sh
+umask 077
+run=/var/run/nx-connect-install
+data=/etc/nx-connect-install
+bundle=/usr/share/nx-connect-install/payload
+bundle_id=$(cat /usr/share/nx-connect-install/bundle-id) || exit 1
+service=/etc/init.d/nx-connect-install
+mkdir -p "$run" || exit 1
+
+store_state() {
+    mkdir -p "$data" && printf '%s %s\n' "$1" "$bundle_id" >"$data/state.$$" && mv -f "$data/state.$$" "$data/state"
+}
+
+queued() {
+    [ -f "$run/queued" ] || return 1
+    read -r started <"$run/queued" || return 1
+    case "$started" in ''|*[!0-9]*) return 1;; esac
+    now=$(cut -d. -f1 /proc/uptime)
+    [ "$now" -ge "$started" ] && [ "$((now - started))" -lt 30 ]
+}
+
+state() {
+    local stored saved_id
+    stored=''
+    saved_id=''
+    if [ -f "$data/state" ]; then read -r stored saved_id <"$data/state"; fi
+    if command -v flock >/dev/null && ! (flock -n 8) 8>"$run/worker.lock"; then
+        echo running
+    elif queued; then
+        echo queued
+    else
+        case "$stored" in
+            pending) echo interrupted ;;
+            installed) if [ "$saved_id" = "$bundle_id" ] && [ -x /usr/sbin/nx-bpi-connect ]; then echo installed; else echo idle; fi ;;
+            error) echo error ;;
+            *) echo idle ;;
+        esac
+    fi
+}
+
+reply() {
+    . /usr/share/libubox/jshn.sh
+    json_init
+    json_add_string state "$(state)"
+    json_add_string log "$(tail -c 4096 "$run/log" 2>/dev/null || :)"
+    json_dump
+}
+
+worker() {
+    required=$(cat /usr/share/nx-connect-install/tmp-kib)
+    available=$(df -Pk /tmp | awk 'END {print $4}')
+    case "$available:$required" in *[!0-9:]*|:*|*:) echo 'Cannot determine available temporary space.'; return 1;; esac
+    [ "$available" -ge "$required" ] || { echo "Недостаточно места в /tmp: нужно ${required} КиБ, доступно ${available} КиБ."; return 1; }
+    # Daemons started by package postinst hooks must not inherit the worker's lock.
+    /bin/sh "$bundle/install.sh" 9>&- || return 1
+    [ -x /usr/sbin/nx-bpi-connect ] || { echo 'NX Connect was not installed.'; return 1; }
+}
+
+case "${1:-}" in
+    status) reply ;;
+    install)
+        if ! command -v flock >/dev/null; then
+            echo 'Для блокировки установки на роутере нужен flock.' >"$run/log"
+            store_state error && reply
+            exit $?
+        fi
+        exec 7>"$run/request.lock"
+        flock -n 7 || { reply; exit 0; }
+        case "$(state)" in running|queued|installed) reply; exit 0;; esac
+        "$service" stop >/dev/null 2>&1 7>&- || :
+        : >"$run/log"
+        store_state pending || exit 1
+        cut -d. -f1 /proc/uptime >"$run/queued" || exit 1
+        if ! "$service" start >/dev/null 2>&1 7>&-; then
+            rm -f "$run/queued"
+            echo 'Не удалось запустить службу установки.' >"$run/log"
+            store_state error || exit 1
+        fi
+        reply ;;
+    worker)
+        # procd owns this process. State persists across power loss, locks do not.
+        exec 9>"$run/worker.lock"
+        flock -n 9 || exit 0
+        [ -f "$run/queued" ] || exit 0
+        rm -f "$run/queued"
+        if worker >"$run/log" 2>&1; then
+            store_state installed
+        else
+            store_state error
+        fi ;;
+    *) exit 1 ;;
+esac

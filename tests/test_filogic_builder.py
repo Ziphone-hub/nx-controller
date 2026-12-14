@@ -35,12 +35,23 @@ class FilogicBuilderTests(unittest.TestCase):
                 self.assertEqual((exec_, bash, package_format), ("exec", "bash", "both"))
                 self.assertEqual(Path(script), root / "tools/build-filogic-release.sh")
                 self.assertEqual(Path(snapshot).read_bytes(), profile.read_bytes())
+                web = Path(output) / "LuCI"
+                web.mkdir()
+                (web / "README-RU.md").touch()
+                (Path(output) / "install-nx-connect.sh").touch()
+                key = b"-----BEGIN PUBLIC KEY-----\nfixture\n-----END PUBLIC KEY-----\n"
+                (web / ("nx-connect-" + hashlib.sha256(key).hexdigest()[:16] + ".pem")).write_bytes(key)
                 for version, fmt in (("24.10.8", "IPK"), ("25.12.6", "APK")):
                     name = f"NX-BPI-Connect-{version}-{fmt}.tar.gz"
                     digest = hashlib.sha256(name.encode()).hexdigest()
                     (Path(output) / name).write_bytes(name.encode())
                     (Path(output) / (name + ".sha256")).write_text(
-                        f"{digest if complete or fmt == 'IPK' else '0' * 64}  {name}\n"
+                        f"{digest}  {name}\n"
+                    )
+                    package = web / f"NX-Connect-LuCI-{version}.{fmt.lower()}"
+                    package.write_bytes(name.encode())
+                    (web / (package.name + ".sha256")).write_text(
+                        f"{digest if complete or fmt == 'IPK' else '0' * 64}  {package.name}\n"
                     )
                 return 0, ["example build"]
 
@@ -64,6 +75,10 @@ class FilogicBuilderTests(unittest.TestCase):
                 self.assertTrue(engine.build_filogic_packages("both", profile)[0])
             self.assertEqual(engine.latest_filogic_directory("both", profile), engine.result_directory)
             self.assertTrue((engine.result_directory / "build.log").is_file())
+            web_key, = (engine.result_directory / "LuCI").glob("*.pem")
+            web_key.rename(web_key.with_name("different-owner.pem"))
+            self.assertIsNone(engine.latest_filogic_directory("both", profile))
+            web_key.with_name("different-owner.pem").rename(web_key)
             profile.write_bytes(b"a different profile")
             self.assertIsNone(engine.latest_filogic_directory("both", profile))
 

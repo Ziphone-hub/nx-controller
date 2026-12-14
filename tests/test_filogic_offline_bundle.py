@@ -22,6 +22,7 @@ class OfflineBundleTests(unittest.TestCase):
             repo = inputs / "packages"
             repo.mkdir(parents=True)
             (inputs / "nx-packages.pub").write_bytes(b"test public key")
+            (inputs / "profile.sha256").write_text("a" * 64 + "\n")
             (repo / "kernel.version").write_text("6.6.1~test-r1\n")
             (repo / "test_1_all.ipk").write_bytes(b"test package")
             report = directory / "report.json"

@@ -33,9 +33,11 @@ add_file(Path('catalog/devices.json'))
 for name in (
     'tools/build-filogic-release.sh', 'tools/build-filogic-packages.sh', 'tools/bundle-filogic-packages.py',
     'tools/filogic-release.py', 'tools/filogic-offline.py', 'tools/install-bpi-connect.sh',
-    'tools/install-nx-connect.sh', 'docs/filogic-packages-ru.md',
+    'tools/install-nx-connect.sh', 'tools/filogic-luci.py', 'tools/filogic-luci-apk.py',
+    'docs/filogic-packages-ru.md', 'docs/filogic-luci-ru.md',
 ):
     add_file(Path(name))
+add_tree(Path('tools/luci'))
 add_file(Path('app/netis_wifi.py'))
 # Firmware profiles are optional when distributing the standalone package builder.
 wifi_input = Path('catalog/netis-wifi.psk')

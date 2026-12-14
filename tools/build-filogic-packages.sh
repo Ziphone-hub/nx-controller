@@ -128,4 +128,5 @@ PY
 cmp "$kit/package/nx-agent/files/usr/sbin/nx-agent" "$payload/usr/sbin/nx-agent"
 cmp "$kit/package/nx-bpi-connect/files/nx-bpi-connect-control" "$payload/usr/libexec/nx-bpi-connect-control"
 cmp "$sdk/package/nx-standalone/nx-bpi-connect/files/profile.json" "$payload/usr/share/nx-bpi-connect/profile.json"
+sha256sum "$payload/usr/share/nx-bpi-connect/profile.json" | cut -d' ' -f1 > "$publish/profile.sha256"
 install -m 644 "$publish"/* "$out/"

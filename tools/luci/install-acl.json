@@ -1,0 +1,7 @@
+{
+  "luci-app-nx-connect-install": {
+    "description": "Install this router's locally supplied NX Connect bundle",
+    "read": { "ubus": { "nx-connect-install": ["status"] } },
+    "write": { "ubus": { "nx-connect-install": ["install"] } }
+  }
+}

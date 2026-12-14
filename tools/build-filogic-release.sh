@@ -26,6 +26,9 @@ trap 'rm -rf -- "$job" "$export_dir"' EXIT
 keys=${NX_PACKAGE_SIGNING_DIR:-"$HOME/.local/share/nx-controller/package-signing"}
 formats=("$format")
 [[ "$format" != both ]] || formats=(ipk apk)
+web="$export_dir/LuCI"
+mkdir "$web"
+install -m 644 "$project/docs/filogic-luci-ru.md" "$web/README-RU.md"
 for fmt in "${formats[@]}"; do
     baseline=()
     while :; do
@@ -52,6 +55,14 @@ for fmt in "${formats[@]}"; do
         baseline=(--baseline)
     done
     python3 "$project/tools/bundle-filogic-packages.py" "$export_dir" --report "$report" --inputs "$attempt/inputs"
+    archive="$export_dir/NX-BPI-Connect-$version-${fmt^^}.tar.gz"
+    if [[ "$fmt" == ipk ]]; then
+        python3 "$project/tools/filogic-luci.py" ipk "$archive" "$web"
+    else
+        python3 "$project/tools/filogic-luci-apk.py" "$archive" "$web" \
+            --sign-key "$keys/nx-local-apk.pem" --apk "$sdk/staging_dir/host/bin/apk"
+    fi
+    (cd "$web" && sha256sum "NX-Connect-LuCI-$version.$fmt" > "NX-Connect-LuCI-$version.$fmt.sha256")
 done
 install -m 755 "$project/tools/install-nx-connect.sh" "$export_dir/install-nx-connect.sh"
 if [[ -d "$out" ]]; then rmdir -- "$out"; fi

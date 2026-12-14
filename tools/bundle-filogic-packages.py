@@ -22,9 +22,12 @@ def bundle(directory, fmt, version, report=None, inputs=None):
     files = {
         "install.sh": (ROOT / "tools/install-bpi-connect.sh").read_bytes(),
         "README-RU.md": (ROOT / "docs/filogic-packages-ru.md").read_bytes(),
+        "filogic-luci-ru.md": (ROOT / "docs/filogic-luci-ru.md").read_bytes(),
         f"{fmt}.release": f"{version}\n".encode(),
     }
     inputs = inputs or directory / fmt
+    if report is not None:
+        files["profile.sha256"] = (inputs / "profile.sha256").read_bytes()
     names = ("nx-local-apk.pem",) if fmt == "apk" else ("nx-packages.pub",)
     if report is None and fmt == "ipk":
         names += ("Packages.gz", "Packages.sig")
