@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=nx-backup
 PKG_VERSION:=0.1.0
-PKG_RELEASE:=7
+PKG_RELEASE:=8
 PKG_FILE_DEPENDS:=$(CURDIR)/files
 
 include $(INCLUDE_DIR)/package.mk

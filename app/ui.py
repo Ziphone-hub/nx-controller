@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QStatusBar, QTabWidget, QVBoxLayout, QWidget,
 )
 
+from bpi_delivery import local_operator, verify_operator
 from engine import BuildEngine
 from nx_console_command import show_router_console_command
 from netis_wifi import read_wifi_psk
@@ -118,7 +119,7 @@ class BuildThread(QThread):
     finished_result = Signal(bool, str, str)
 
     def __init__(self, root, version, build_mode="imagebuilder", device_id="netis-nx31", discovery_profile=None,
-                 *, wifi_psk=None, package_format="both"):
+                 *, wifi_psk=None, package_format="both", operator_bundle=None):
         super().__init__()
         self.root = root
         self.version = version
@@ -127,6 +128,7 @@ class BuildThread(QThread):
         self.discovery_profile = discovery_profile
         self.wifi_psk = wifi_psk
         self.package_format = package_format
+        self.operator_bundle = operator_bundle
 
     def run(self):
         result_directory = ""
@@ -135,7 +137,8 @@ class BuildThread(QThread):
             if self.build_mode == "nx-connect":
                 ok, message = engine.build_filogic_packages(self.package_format, self.discovery_profile)
             elif self.build_mode in ("nx-source", "nx-discovery-source"):
-                ok, message = engine.build_nx_controller(self.device_id, discovery_profile=self.discovery_profile)
+                options = {"operator_bundle": self.operator_bundle} if self.operator_bundle is not None else {}
+                ok, message = engine.build_nx_controller(self.device_id, discovery_profile=self.discovery_profile, **options)
             elif self.device_id == "bpi-r4-pro-8x":
                 ok, message = engine.build_from_source_bpi_r4_pro_8x()
             else:
@@ -287,6 +290,8 @@ class MainWindow(QMainWindow):
             return engine.latest_filogic_directory(self.package_format.currentData(), Path(self.connect_profile.text()))
         if self.device["engine"] == "netis-nx31":
             return engine.latest_result_directory()
+        if self.device["engine"] == "bpi-r4-pro-8x" and self.build_method.currentData() == "nx-source" and self.operator_path.text():
+            return engine.latest_result_directory(self.device["engine"], operator_bundle=Path(self.operator_path.text()))
         return engine.latest_result_directory(device_id=self.device["engine"])
 
     @staticmethod
@@ -437,6 +442,27 @@ class MainWindow(QMainWindow):
         self.profile_row.addWidget(self.connect_profile, 1)
         self.profile_row.addWidget(self.profile_browse)
         form.addRow("Профиль BPI", self.profile_row)
+
+        self.operator_path = QLineEdit()
+        self.operator_path.setReadOnly(True)
+        self.operator_path.setPlaceholderText("Выберите папку с router-command.txt и installation")
+        selected = local_operator()
+        if selected:
+            self.operator_path.setText(str(selected))
+        self.operator_browse = QPushButton("Выбрать…")
+        self.operator_browse.clicked.connect(self._choose_operator_bundle)
+        self.copy_operator = QPushButton("Скопировать команду")
+        self.copy_operator.clicked.connect(self._copy_operator_command)
+        self.copy_operator.setEnabled(bool(selected))
+        self.clear_operator = QPushButton("Убрать")
+        self.clear_operator.setEnabled(bool(selected))
+        self.clear_operator.clicked.connect(self._clear_operator_bundle)
+        self.operator_row = QHBoxLayout()
+        self.operator_row.addWidget(self.operator_path, 1)
+        self.operator_row.addWidget(self.operator_browse)
+        self.operator_row.addWidget(self.copy_operator)
+        self.operator_row.addWidget(self.clear_operator)
+        form.addRow("Выдача NX Connect", self.operator_row)
 
         version_row = QHBoxLayout()
         version_row.setSpacing(6)
@@ -847,6 +873,34 @@ class MainWindow(QMainWindow):
             self.connect_profile.setText(path)
             self._set_latest_output(self._latest_result_directory())
 
+    def _choose_operator_bundle(self):
+        selected = QFileDialog.getExistingDirectory(self, "Папка оператора NX Connect", self.operator_path.text())
+        if selected:
+            try:
+                verify_operator(Path(selected), self.root / "catalog" / "bpi-public-discovery.json")
+            except (OSError, ValueError, KeyError) as exc:
+                QMessageBox.warning(self, "Комплект выдачи NX Connect", str(exc))
+                return
+            self.operator_path.setText(selected)
+            self.copy_operator.setEnabled(True)
+            self.clear_operator.setEnabled(True)
+            self._build_method_changed()
+
+    def _clear_operator_bundle(self):
+        self.operator_path.clear()
+        self.copy_operator.setEnabled(False)
+        self.clear_operator.setEnabled(False)
+        self._build_method_changed()
+
+    def _copy_operator_command(self):
+        try:
+            _, line = verify_operator(Path(self.operator_path.text()), self.root / "catalog" / "bpi-public-discovery.json")
+        except (OSError, ValueError, KeyError) as exc:
+            QMessageBox.warning(self, "Комплект выдачи NX Connect", str(exc))
+            return
+        QApplication.clipboard().setText(line)
+        self.status.showMessage("Команда для root@OpenWrt скопирована.", 5000)
+
     def _start_build(self):
         if self.job is not None:
             return
@@ -886,6 +940,8 @@ class MainWindow(QMainWindow):
             discovery_profile,
             wifi_psk=wifi_psk,
             package_format=self.package_format.currentData(),
+            operator_bundle=(Path(self.operator_path.text()) if mode == "nx-source" and device_id == "bpi-r4-pro-8x"
+                             and self.operator_path.text() else None),
         )
         self.build_thread.log_line.connect(self._build_log_line)
         self.build_thread.progress.connect(self.progress.setValue)
@@ -901,6 +957,7 @@ class MainWindow(QMainWindow):
         packages = mode == "nx-connect"
         self.build_form.setRowVisible(self.package_format, packages)
         self.build_form.setRowVisible(self.profile_row, packages)
+        self.build_form.setRowVisible(self.operator_row, self.device["engine"] == "bpi-r4-pro-8x" and mode == "nx-source")
         auto_version = packages or (nx_source and not fixed_version)
         self.version_combo.setVisible(not fixed_version and not auto_version)
         self.refresh_versions_btn.setVisible(not fixed_version and not auto_version)
@@ -931,7 +988,8 @@ class MainWindow(QMainWindow):
                 "Сборка из исходников для обновления настроенного Netis. "
                 "Для автоматической заявки на BPI выберите режим с обнаружением Netis."
                 if self.device["engine"] == "netis-nx31" else
-                "Профиль BPI встроен. При обновлении сохраните настройки NX, чтобы сохранить связь с Netis."
+                ("Личный образ включает выдачу NX Connect. Вставьте скопированную команду в root@OpenWrt на Netis."
+                 if self.operator_path.text() else "Выберите комплект выдачи, чтобы BPI раздавал установщик NX Connect.")
             )
             self.build_button.setText("Собрать профиль NX Controller")
         elif fixed_version:

@@ -89,6 +89,8 @@ if [ "$board" = netis,nx31 ]; then
     done
 else
     for name in \
+        etc/nx-controller/installation-initialized etc/nx-controller/installation/ca.pem \
+        etc/nx-controller/installation/client.sh etc/nx-controller/installation/token.sha256 \
         etc/config/fstab etc/nx-controller/backup.key \
         etc/nx-controller/netis-ssh-host-keys.json etc/nx-controller/netis-luci-ca.pem \
         etc/nx-controller/standby-only etc/nftables.d/42-nx-phone-luci.nft

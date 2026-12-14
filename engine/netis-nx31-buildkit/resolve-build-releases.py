@@ -26,6 +26,9 @@ PODKOP_PACKAGES = {"podkop", "luci-app-podkop", "luci-i18n-podkop-ru"}
 ENGINE_PACKAGES = {"podkop-engine", "podkop-engine-full"}
 # Last full release verified with the pinned ARM64 musl Cronet source build.
 REVIEWED_FULL_ENGINE = "v1.14.6-r30"
+# Last source tested on our 25.12.6 Filogic images. Upstream replaces assets
+# in-place, sometimes before its replacement workflow has finished.
+REVIEWED_AWG_SOURCE = {"25.12.6": (44544839953, "86f89bce58e01cd0793b944bf8a998124fcc172f")}
 AWG_PACKAGES = {
     "amneziawg-tools", "kmod-amneziawg", "luci-proto-amneziawg",
     "luci-app-amneziawg", "luci-i18n-amneziawg-ru",
@@ -233,10 +236,25 @@ def awg_release(version, source, *, require_workflow=False):
         pattern = re.escape(f"{name}_{tag}_{ARCH}_mediatek_filogic.apk")
         filename, digest = asset(release, AWG, tag, pattern, name)
         if source and name == "kmod-amneziawg":
-            result.update(AWG_KMOD_ASSET=filename, AWG_KMOD_SHA256=digest)
             published = next(item for item in release["assets"] if item.get("name") == filename)
             result["AWG_SOURCE_REF"] = "master"
-            sha, workflow = published_awg_source(version, published, require_workflow=require_workflow)
+            try:
+                sha, workflow = published_awg_source(version, published, require_workflow=require_workflow)
+            except MissingReleaseAsset:
+                if not require_workflow or version not in REVIEWED_AWG_SOURCE:
+                    raise
+                run_id, sha = REVIEWED_AWG_SOURCE[version]
+                workflow = f"https://github.com/{AWG}/actions/runs/{run_id}"
+                run = request_json(f"{AWG}/actions/runs/{run_id}")
+                if (run.get("id") != run_id or run.get("head_sha") != sha
+                        or run.get("conclusion") != "success" or run.get("status") != "completed"
+                        or run.get("html_url") != workflow or run.get("head_branch") != "master"
+                        or run.get("name") != f"Build packages for OpenWrt {version}"):
+                    raise MissingReleaseAsset(f"Could not verify the reviewed AmneziaWG source for {version}")
+                print(f"Current APK publication has no verified source workflow; using previously tested "
+                      f"AmneziaWG source {sha} from {workflow}.", file=sys.stderr)
+            else:
+                result.update(AWG_KMOD_ASSET=filename, AWG_KMOD_SHA256=digest)
             result["AWG_COMMIT"] = sha
             if require_workflow:
                 result["AWG_SOURCE_WORKFLOW"] = workflow

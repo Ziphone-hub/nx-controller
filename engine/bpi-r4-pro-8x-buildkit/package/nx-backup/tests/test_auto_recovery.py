@@ -375,6 +375,25 @@ nx_enter_volume() {
         self.assert_recovery_rejected(result)
         self.assertIn("Invalid recovery configuration", result.stderr)
 
+    def test_restore_installer_directory_as_one_unit(self):
+        prefix = "nx-controller/installation/"
+        marker = "nx-controller/installation-initialized"
+        self.archive(files=BACKUP_FILES | {prefix + "ca.pem": "fixture CA", prefix + "client.sh": "fixture installer",
+                                           prefix + "token.sha256": "fixture hash", marker: "done\n"})
+        result = self.run_recovery()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.system / (prefix + "client.sh")).read_text(), "fixture installer")
+        self.assertEqual((self.system / marker).read_text(), "done\n")
+        self.assertEqual((self.system / prefix).stat().st_mode & 0o777, 0o700)
+
+    def test_ssd_restore_preserves_revoked_grant(self):
+        marker = self.system / "nx-controller/installation-initialized"
+        marker.write_text("done\n")
+        self.archive(files=BACKUP_FILES | {"nx-controller/installation/token.sha256": "previous grant"})
+        result = self.run_recovery()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.system / "nx-controller/installation").exists())
+
     def test_existing_database_is_untouched(self):
         self.archive()
         database = self.system / DATABASE

@@ -1,0 +1,35 @@
+#!/bin/sh
+set -eu
+umask 077
+seed=/rom/usr/share/nx-controller/installation-seed
+state=/etc/nx-controller
+active=$state/installation
+marker=$state/installation-initialized
+
+[ -d "$seed" ] || exit 0
+exec 9>/var/lock/nx-controller-installation.lock
+flock -x 9
+[ ! -L "$state" ] && [ ! -L "$active" ] && [ ! -L "$marker" ] || exit 1
+# An SSD may arrive after boot. Leave room for its authenticated installer
+# state (including revocation) until recovery publishes the database.
+if [ ! -f "$state/nx.db" ] && [ "$(uci -q get nx_backup.main.restore_on_boot 2>/dev/null || :)" = 1 ]; then
+    exit 0
+fi
+mkdir -p "$state"
+# A backup or sysupgrade can restore the files before procd starts.
+if [ -d "$active" ]; then
+    [ "$(stat -c '%u' "$active")" = 0 ] || exit 1
+    chmod 0700 "$active"
+elif [ ! -e "$marker" ]; then
+    stage=$(mktemp -d "$state/.nx-installation.XXXXXXXX")
+    trap 'rm -rf "$stage"' EXIT
+    trap 'exit 1' HUP INT TERM
+    for name in ca.pem client.sh token.sha256; do
+        [ -f "$seed/$name" ] && [ ! -L "$seed/$name" ] || exit 1
+        cp "$seed/$name" "$stage/$name"
+        chmod 0600 "$stage/$name"
+    done
+    mv -T "$stage" "$active"
+fi
+# Keep a deletion or a revoked token effective across service restarts.
+if [ ! -e "$marker" ]; then printf 'done\n' >"$marker"; fi

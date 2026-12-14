@@ -1,5 +1,6 @@
 
 from datetime import datetime
+from bpi_delivery import verify_operator
 from pathlib import Path
 import ctypes
 import base64
@@ -802,12 +803,12 @@ class BuildEngine(WSLSetupMixin):
     def build_from_source_bpi_r4_pro_8x(self):
         return self._run_build("bpi-r4-pro-8x", "source", 36 * 3600)
 
-    def build_nx_controller(self, device_id, *, full_cpu=False, discovery_profile=None):
+    def build_nx_controller(self, device_id, *, full_cpu=False, discovery_profile=None, operator_bundle=None):
         mode = "nx-discovery-source" if device_id == "netis-nx31" and discovery_profile is not None else "nx-source"
-        return self._run_build(device_id, mode, 36 * 3600, full_cpu=full_cpu, discovery_profile=discovery_profile)
+        return self._run_build(device_id, mode, 36 * 3600, full_cpu=full_cpu, discovery_profile=discovery_profile, operator_bundle=operator_bundle)
 
     @staticmethod
-    def _write_nx_source_lock(directory, device_id, version, newest_version, *, discovery=False, pairing_sha256=None):
+    def _write_nx_source_lock(directory, device_id, version, newest_version, *, discovery=False, pairing_sha256=None, install_sha=None):
         discovery_line = "Embedded NX discovery profile: controller public parameters"
         required_packages = {"kmod-wireguard", "wireguard-tools", "nx-wireguard-openwrt"}
         if device_id == "netis-nx31":
@@ -841,6 +842,9 @@ class BuildEngine(WSLSetupMixin):
         if ((discovery_line in report_lines) != discovery
                 or "Embedded NX enrollment profile: per-device" in report_lines):
             raise ValueError("Отчёт не подтверждает выбранный режим обнаружения устройств.")
+        expected_seed = {f"NX installation seed SHA-256: {install_sha}"} if install_sha else set()
+        if {line for line in report_lines if line.startswith("NX installation seed SHA-256:")} != expected_seed:
+            raise ValueError("Комплект выдачи NX Connect в образе не совпадает с выбранным.")
         expected_pairing = [f"NX pairing profile SHA-256: {pairing_sha256}"] if pairing_sha256 else []
         if [line for line in report_lines if line.startswith("NX pairing profile SHA-256:")] != expected_pairing:
             raise ValueError("Профиль BPI в прошивке не совпадает с профилем сборщика.")
@@ -889,6 +893,8 @@ class BuildEngine(WSLSetupMixin):
             },
             "installed_packages": packages,
         }
+        if install_sha:
+            lock["installation_seed_sha256"] = install_sha
         if discovery:
             lock["public_discovery_profile"] = True
         if pairing_sha256:
@@ -897,20 +903,31 @@ class BuildEngine(WSLSetupMixin):
             json.dump(lock, stream, indent=2, sort_keys=True)
             stream.write("\n")
 
-    def latest_result_directory(self, device_id="netis-nx31"):
+    def latest_result_directory(self, device_id="netis-nx31", *, operator_bundle=None):
         """Find the latest intact result for the selected device."""
         if device_id not in DEVICE_NAMES:
             return None
         output = self.root / "engine" / f"{device_id}-buildkit" / "output"
         try:
+            install_sha = None
+            if operator_bundle is not None:
+                install_sha, _ = verify_operator(Path(operator_bundle), self.root / "catalog/bpi-public-discovery.json")
             candidates = sorted(
                 (p for p in output.iterdir() if p.is_dir() and p.name.startswith("openwrt-")),
                 key=lambda p: p.stat().st_mtime_ns,
                 reverse=True,
             )
-        except OSError:
+        except (OSError, ValueError, KeyError):
             return None
         for directory in candidates:
+            source_lock = directory / "nx-source-lock.json"
+            if device_id == "bpi-r4-pro-8x" and (install_sha is not None or source_lock.exists()):
+                try:
+                    saved = json.loads(source_lock.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if not isinstance(saved, dict) or saved.get("installation_seed_sha256") != install_sha:
+                    continue
             match = re.fullmatch(
                 r"openwrt-(25\.12\.\d+)((?:-with-backup|-nx-discovery)?(?:-private-wifi)?)_.+",
                 directory.name,
@@ -925,7 +942,7 @@ class BuildEngine(WSLSetupMixin):
                 return directory
         return None
 
-    def _run_build(self, device_id, mode, timeout, *, full_cpu=False, discovery_profile=None):
+    def _run_build(self, device_id, mode, timeout, *, full_cpu=False, discovery_profile=None, operator_bundle=None):
         self.result_directory = None
         root = self.root.resolve()
         kit = root / "engine" / f"{device_id}-buildkit"
@@ -944,6 +961,14 @@ class BuildEngine(WSLSetupMixin):
             pairing_sha256 = _file_sha256(discovery_profile) if discovery_profile is not None else None
         except OSError as exc:
             return False, f"Не удалось прочитать профиль BPI: {exc}"
+        install_sha = None
+        if operator_bundle is not None:
+            if device_id != "bpi-r4-pro-8x" or mode != "nx-source" or discovery_profile is None:
+                return False, "Для комплекта выдачи выберите BPI в режиме NX Controller с профилем."
+            try:
+                install_sha, _ = verify_operator(Path(operator_bundle), Path(discovery_profile))
+            except (OSError, ValueError, KeyError) as exc:
+                return False, f"Ошибка комплекта выдачи NX Connect: {exc}"
         nx_source = mode in ("nx-source", "nx-discovery-source")
         newest_version = None
         if nx_source:
@@ -1010,7 +1035,7 @@ class BuildEngine(WSLSetupMixin):
                 if nx_source:
                     error = self._stage_build(
                         device_id, mode, timeout, runner, run_name, version, full_cpu,
-                        discovery_profile=discovery_profile,
+                        discovery_profile=discovery_profile, operator_bundle=operator_bundle, install_sha=install_sha,
                     )
                 else:
                     error = self._stage_build(device_id, mode, timeout, runner, run_name)
@@ -1029,7 +1054,7 @@ class BuildEngine(WSLSetupMixin):
                     try:
                         self._write_nx_source_lock(
                             pending, device_id, version, newest_version, discovery=discovery,
-                            pairing_sha256=pairing_sha256,
+                            pairing_sha256=pairing_sha256, install_sha=install_sha,
                         )
                     except (OSError, ValueError) as exc:
                         error = f"Не удалось подтвердить результат сборки NX Controller: {exc}"
@@ -1065,7 +1090,7 @@ class BuildEngine(WSLSetupMixin):
         return True, f"OpenWrt {version} собрана. Образ, SHA-256 и полный журнал сохранены в {output}"
 
     def _stage_build(self, device_id, mode, timeout, runner, run_name, source_version=None, full_cpu=False,
-                     *, discovery_profile=None):
+                     *, discovery_profile=None, operator_bundle=None, install_sha=None):
         if mode == "imagebuilder":
             try:
                 archived = self._archive_legacy_output_files()
@@ -1089,6 +1114,9 @@ class BuildEngine(WSLSetupMixin):
                 linux_profile = self._wsl_path(exe, "Ubuntu-24.04", discovery_profile)
                 if device_id == "bpi-r4-pro-8x":
                     pairing_env = f"NX_PAIRING_PROFILE={shlex.quote(linux_profile)} "
+                    if operator_bundle is not None:
+                        folder = self._wsl_path(exe, "Ubuntu-24.04", Path(operator_bundle) / "installation")
+                        pairing_env += f"NX_INSTALLATION_DIR={shlex.quote(folder)} NX_INSTALLATION_SHA={install_sha} "
                 else:
                     discovery_arg = f" {shlex.quote(linux_profile)}"
         except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as exc:

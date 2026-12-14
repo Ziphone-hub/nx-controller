@@ -1,4 +1,8 @@
 /etc/config/nx_controller
+/etc/nx-controller/installation-initialized
+/etc/nx-controller/installation/ca.pem
+/etc/nx-controller/installation/client.sh
+/etc/nx-controller/installation/token.sha256
 /etc/nx-controller/ca.pem
 /etc/nx-controller/ca.key
 /etc/nx-controller/tls-chain.pem

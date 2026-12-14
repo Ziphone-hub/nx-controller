@@ -33,7 +33,11 @@ type manifest struct {
 }
 
 func paths() []string {
-	return append([]string{databasePath, phonePath}, optionalPaths[:]...)
+	names := append([]string{databasePath, phonePath}, optionalPaths[:]...)
+	for _, member := range installationMembers {
+		names = append(names, member.name)
+	}
+	return names
 }
 
 func seal(info Info, files map[string][]byte, key []byte) ([]byte, error) {
@@ -169,6 +173,9 @@ func unpack(compressed []byte) (info Info, files map[string][]byte, err error) {
 	var extra [1]byte
 	if n, err := gz.Read(extra[:]); n != 0 || !errors.Is(err, io.EOF) || source.Len() != 0 {
 		return Info{}, nil, errors.New("invalid backup compression trailer")
+	}
+	if err := validateInstallation(collected); err != nil {
+		return Info{}, nil, err
 	}
 	return m.Info, collected, nil
 }

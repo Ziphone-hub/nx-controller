@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=nx-controller
 PKG_VERSION:=0.3.0
-PKG_RELEASE:=20
+PKG_RELEASE:=21
 PKG_BUILD_DEPENDS:=golang/host
 PKG_FILE_DEPENDS:=$(CURDIR)/files $(CURDIR)/src
 
@@ -54,6 +54,7 @@ define Package/nx-controller/install
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/nx-controller $(1)/usr/sbin/nx-controller
 	$(INSTALL_BIN) ./files/usr/sbin/nx-controller-mode $(1)/usr/sbin/nx-controller-mode
 	$(INSTALL_BIN) ./files/etc/init.d/nx-controller $(1)/etc/init.d/nx-controller
+	$(INSTALL_BIN) ./files/usr/libexec/nx-controller-seed-installation $(1)/usr/libexec/nx-controller-seed-installation
 	$(INSTALL_BIN) ./files/usr/libexec/nx-controller-enrollment-firewall $(1)/usr/libexec/nx-controller-enrollment-firewall
 	$(INSTALL_DATA) ./files/usr/share/nftables.d/chain-pre/input/35-nx-controller-enrollment.nft \
 		$(1)/usr/share/nftables.d/chain-pre/input/35-nx-controller-enrollment.nft

@@ -71,6 +71,7 @@ cleanup_bpi_build() {
             result=1
         fi
     fi
+    python3 "$COMMON/bpi_delivery.py" cleanup "$SOURCE_DIR" || result=1
     cleanup_bpi_pairing_profile || result=1
     cleanup_bpi_mmc_timeout_patch || result=1
     cleanup_bpi_uboot_led_off_patch || result=1
@@ -81,6 +82,10 @@ trap 'cleanup_bpi_build || exit 1' EXIT
 stage_bpi_mmc_timeout_patch "$SOURCE_DIR"
 stage_bpi_uboot_led_off_patch "$SOURCE_DIR"
 stage_bpi_pairing_profile "$SOURCE_DIR" "${SOURCE_DIR%/*}" "$COMMON/validate-enrollment-profile.py" "${NX_PAIRING_PROFILE:-}"
+if [[ -n "${NX_INSTALLATION_DIR:-}" || -n "${NX_INSTALLATION_SHA:-}" ]]; then
+    [[ "$NX_CONTROLLER_SOURCE" = 1 && -n "${NX_PAIRING_PROFILE:-}" ]] || fail 'The NX installer requires a paired BPI source build.'
+fi
+python3 "$COMMON/bpi_delivery.py" stage "$SOURCE_DIR" "${NX_INSTALLATION_DIR:-}" "${NX_INSTALLATION_SHA:-}"
 source "$ROOT/configure-addons.sh"
 if [ "$NX_CONTROLLER_SOURCE" = 1 ]; then
     grep -Fxq 'CONFIG_SIGNED_PACKAGES=y' "$SOURCE_DIR/.config" ||
@@ -124,6 +129,7 @@ if [ "$NX_CONTROLLER_SOURCE" = 1 ]; then
         fail 'The BPI image is missing the NX cron logging fix.'
 fi
 PAIRING_PROFILE_SHA="$(verify_bpi_pairing_profile "$ASSEMBLED")"
+python3 "$COMMON/bpi_delivery.py" verify "$ASSEMBLED" "${NX_INSTALLATION_SHA:-}"
 if grep -Eq '^CONFIG_PACKAGE_dnsmasq(-full|-dhcpv6)?=y$' "$SOURCE_DIR/.config"; then
     cmp -- "$SOURCE_DIR/files/etc/init.d/dnsmasq" "$ASSEMBLED/etc/init.d/dnsmasq" &&
         cmp -- "$COMMON/dnsmasq-reload" "$ASSEMBLED/usr/lib/openwrt-builder/dnsmasq-reload" ||
@@ -293,6 +299,7 @@ printf '%s\n' "$SELECTION" > "$OUT/packages-selected.txt"
         printf 'Source profile: nx-controller\n'
         printf 'NX SSD recovery: validates and restores archived service settings when defaults remain\n'
     fi
+    if [ -n "${NX_INSTALLATION_SHA:-}" ]; then printf 'NX installation seed SHA-256: %s\n' "$NX_INSTALLATION_SHA"; fi
     if [ -n "$PAIRING_PROFILE_SHA" ]; then
         printf 'NX pairing profile SHA-256: %s\n' "$PAIRING_PROFILE_SHA"
     fi

@@ -249,6 +249,7 @@ start_service() {
         standby|off) "$NX_ENROLLMENT_FIREWALL" remove; return ;;
         *) printf 'nx-controller: invalid operating mode.\n' >&2; return 1 ;;
     esac
+    /usr/libexec/nx-controller-seed-installation || logger -t nx-controller 'Cannot provision the NX Connect installer.'
     # A paired image carries a public profile in ROM. Keep the local panel
     # available even if the optional phone interface cannot be provisioned.
     if [ -f /rom/usr/share/nx-controller/bpi-public-discovery.json ]; then

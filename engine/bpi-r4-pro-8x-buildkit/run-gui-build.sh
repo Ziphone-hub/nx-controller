@@ -18,6 +18,7 @@ flock -n 9 || { echo 'ERROR: a BPI-R4 Pro 8X source build is already running in 
 rsync -a --delete --exclude=/work/ --exclude=/output/ \
     --exclude=/build-source.log "$SRC/" "$DEST/"
 mkdir -p "$DEST/common"
+cp -- "$SRC/../../app/bpi_delivery.py" "$DEST/common/"
 cp -- "$SRC/../netis-nx31-buildkit/"{resolve-build-releases.py,prepare-source-packages.py,check-package-list.py} "$DEST/common/"
 cp -- "$SRC/../netis-nx31-buildkit/overlay/usr/lib/openwrt-builder/dnsmasq-reload" "$DEST/common/"
 if [ "${NX_CONTROLLER_SOURCE:-0}" = 1 ]; then

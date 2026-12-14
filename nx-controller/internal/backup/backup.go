@@ -38,6 +38,7 @@ var optionalPaths = [...]string{
 	"etc/config/nx_wireguard",
 	enrollmentCertPath,
 	enrollmentKeyPath,
+	installationMarker,
 }
 
 // Info identifies an authenticated backup without exposing its contents.
@@ -148,6 +149,11 @@ func create(ctx context.Context, root, output, keyPath string, standby *StandbyV
 		remaining -= int64(len(data))
 		files[name] = data
 	}
+	installationBytes, err := captureInstallation(root, files, remaining)
+	if err != nil {
+		return Info{}, fmt.Errorf("snapshot NX installation: %w", err)
+	}
+	remaining -= installationBytes
 	enrollmentCert, hasEnrollmentCert := files[enrollmentCertPath]
 	enrollmentKey, hasEnrollmentKey := files[enrollmentKeyPath]
 	if hasEnrollmentCert != hasEnrollmentKey ||
@@ -232,7 +238,7 @@ func restoreFiles(ctx context.Context, files map[string][]byte, target string) e
 			return err
 		}
 	}
-	for _, name := range []string{"etc/nx-controller", "etc/nx-wireguard", "etc/config", "etc", "."} {
+	for _, name := range []string{installationDir, "etc/nx-controller", "etc/nx-wireguard", "etc/config", "etc", "."} {
 		err := syncDir(filepath.Join(stage, filepath.FromSlash(name)))
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err

@@ -247,6 +247,18 @@ if present "$phone"; then
         nx_fail 'Cannot validate the recovered phone network.'
 fi
 
+install_rel=nx-controller/installation
+marker_rel=nx-controller/installation-initialized
+check_directory "$system/$install_rel" || nx_fail 'Unsafe NX installation directory.'
+if present "$system/$marker_rel"; then regular "$system/$marker_rel" || nx_fail 'Unsafe NX installation marker.'; fi
+if present "$payload/$install_rel"; then
+    check_directory "$payload/$install_rel" || nx_fail 'Unsafe archived NX installation directory.'
+    for file in "$payload/$install_rel"/* "$payload/$install_rel"/.[!.]* "$payload/$install_rel"/..?*; do
+        present "$file" || continue
+        case "${file##*/}" in ca.pem|client.sh|token.sha256) regular "$file" || nx_fail 'Unsafe archived installer file.' ;;
+            *) nx_fail 'Unexpected archived installer file.' ;; esac
+    done
+fi
 if [ "$action" = check ]; then
     printf 'SSD recovery archive verified and staged: %s\n' "$archive"
     exit 0
@@ -264,6 +276,17 @@ for item in $files; do
         ln -T -- "$payload/$item" "$system/$item" || nx_fail "Cannot publish recovered file: $item."
     fi
 done
+# Restore the grant as a unit. An existing directory or marker wins, including
+# a revoked token. Older archives have neither; startup will use the ROM seed.
+if ! present "$system/$marker_rel"; then
+    if ! present "$system/$install_rel" && [ -d "$payload/$install_rel" ]; then
+        chmod 0700 "$payload/$install_rel" &&
+            mv -T "$payload/$install_rel" "$system/$install_rel" || nx_fail 'Cannot publish the archived installer.'
+    fi
+    if [ -f "$payload/$marker_rel" ]; then
+        ln -T "$payload/$marker_rel" "$system/$marker_rel" || nx_fail 'Cannot publish the archived installer marker.'
+    fi
+fi
 publish_config nx_controller
 publish_config nx_wireguard
 if present "$phone"; then
